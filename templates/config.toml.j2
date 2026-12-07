@@ -4,5 +4,5 @@
 # /etc/default/influxdb2 (the unit's EnvironmentFile); INFLUXD_* environment
 # variables there take precedence over what is written here.
 {% for key, value in __influxdb_config | dictsort %}
-{{ key }} = {% if value is string %}"{{ value }}"{% elif value is boolean %}{{ value | lower }}{% else %}{{ value }}{% endif %}
+{{ key }} = {{ ('"' ~ value ~ '"') if value is string else ((value | lower) if value is boolean else value) }}
 {% endfor %}

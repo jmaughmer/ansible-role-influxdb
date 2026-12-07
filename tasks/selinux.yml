@@ -1,0 +1,68 @@
+---
+# influxd ships no SELinux policy and runs unconfined
+# (system_u:system_r:unconfined_service_t), so the default paths need no
+# labeling. This file covers hosts that relocate the config, TLS or data
+# directories (influxdb_selinux_fcontexts) and relabels the TLS directory.
+#
+# The selinux fact reports "Missing selinux Python library" when the bindings
+# were absent at fact-gathering time. Gating everything on that fact would
+# silently skip an enforcing host — including the task that installs the
+# bindings. Install the tools first (unless the host is definitively
+# SELinux-disabled), then re-read the mode with getenforce whenever the fact
+# cannot confirm the host runs SELinux (the ansible-role-apache pattern).
+- name: SELinux | Install SELinux management tools
+  ansible.builtin.dnf:
+    name: "{{ __influxdb_selinux_packages }}"
+    state: present
+  when:
+    - influxdb_selinux_manage | bool
+    - ansible_facts['selinux']['status'] | default('unknown') != 'disabled'
+
+- name: SELinux | Read the SELinux mode from the host
+  ansible.builtin.command: getenforce
+  register: __influxdb_selinux_getenforce
+  changed_when: false
+  check_mode: false
+  when:
+    - influxdb_selinux_manage | bool
+    - ansible_facts['selinux']['status'] | default('') != 'enabled'
+
+- name: Configure SELinux
+  when:
+    - influxdb_selinux_manage | bool
+    - >-
+      ansible_facts['selinux']['status'] | default('disabled') == 'enabled'
+      or (__influxdb_selinux_getenforce.stdout | default('')) in ['Enforcing', 'Permissive']
+  block:
+    - name: SELinux | Add custom file contexts
+      community.general.sefcontext:
+        target: "{{ item.target }}"
+        setype: "{{ item.setype }}"
+        ftype: "{{ item.ftype | default('a') }}"
+        state: "{{ item.state | default('present') }}"
+      loop: "{{ influxdb_selinux_fcontexts }}"
+      loop_control:
+        label: "{{ item.target }}"
+
+    - name: SELinux | Stat the custom fcontext base paths
+      ansible.builtin.stat:
+        path: "{{ item.restore_path | default(item.target | regex_replace('\\(/\\.\\*\\)\\??\\$?$', '')) }}"
+        get_checksum: false
+      loop: "{{ influxdb_selinux_fcontexts | rejectattr('state', 'equalto', 'absent') | list }}"
+      loop_control:
+        label: "{{ item.target }}"
+      register: __influxdb_fcontext_stats
+
+    # argv, not one string: a path with a space must stay one argument.
+    - name: SELinux | Restore file contexts
+      ansible.builtin.command:
+        argv: "{{ ['restorecon', '-R', '-v'] + __influxdb_restorecon_paths }}"
+      register: __influxdb_restorecon
+      changed_when: __influxdb_restorecon.stdout | length > 0
+      vars:
+        __influxdb_custom_paths: >-
+          {{ __influxdb_fcontext_stats.results | default([])
+             | selectattr('stat.exists', 'defined') | selectattr('stat.exists')
+             | map(attribute='stat.path') | list }}
+        __influxdb_restorecon_paths: >-
+          {{ ([influxdb_tls_dir] + __influxdb_custom_paths) | unique }}

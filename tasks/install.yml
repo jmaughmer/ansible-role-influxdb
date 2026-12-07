@@ -1,0 +1,38 @@
+---
+# Only what the role needs to decide whether a pinned install is already in
+# place; never fails (rpm -q exits 1 for an absent package).
+- name: Install | Query the installed influxdb2 version
+  ansible.builtin.command:  # noqa: command-instead-of-module - package_facts reads every package; this needs one
+    cmd: rpm -q --queryformat '%{VERSION}' influxdb2
+  register: __influxdb_pkg_query
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install | Set the installed-version fact
+  ansible.builtin.set_fact:
+    __influxdb_installed_version: "{{ (__influxdb_pkg_query.stdout | trim) if __influxdb_pkg_query.rc == 0 else '' }}"
+
+- name: Install | Check the package source provides the requested version
+  ansible.builtin.import_tasks: package_version_check.yml
+  when:
+    - influxdb_version | length > 0
+    - __influxdb_installed_version != influxdb_version
+
+- name: Install | Install InfluxDB packages
+  ansible.builtin.dnf:
+    name: >-
+      {{ (['influxdb2-' ~ influxdb_version] if influxdb_version | length > 0 else ['influxdb2'])
+         + __influxdb_tls_packages
+         + (__influxdb_letsencrypt_packages if influxdb_tls_source == 'letsencrypt' else [])
+         + (__influxdb_cli_packages if influxdb_setup | bool else [])
+         + influxdb_extra_packages }}
+    state: present
+    # The role's repository, enabled or not: a pinned install must find the
+    # version even when influxdb_repo_enabled is false.
+    enablerepo: "{{ ['influxdata'] if influxdb_manage_repo | bool else omit }}"
+    lock_timeout: "{{ influxdb_dnf_lock_timeout }}"
+  register: __influxdb_install
+  until: __influxdb_install is not failed
+  retries: "{{ influxdb_task_retries }}"
+  delay: "{{ influxdb_task_delay }}"

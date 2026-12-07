@@ -1,0 +1,7 @@
+# Service environment for influxdb.service (its EnvironmentFile), rendered by
+# ansible-role-influxdb. INFLUXD_* variables take precedence over the matching
+# keys in {{ influxdb_config_path }}.
+INFLUXD_CONFIG_PATH={{ influxdb_config_path }}
+{% for key, value in influxdb_environment_extra | dictsort %}
+{{ key }}={{ value }}
+{% endfor %}

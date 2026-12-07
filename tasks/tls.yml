@@ -1,0 +1,28 @@
+---
+- name: TLS | Create the TLS directory
+  ansible.builtin.file:
+    path: "{{ influxdb_tls_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: TLS | Look for an existing Let's Encrypt certificate
+  ansible.builtin.stat:
+    path: "{{ __influxdb_letsencrypt_live_dir }}/fullchain.pem"
+    get_checksum: false
+  register: __influxdb_letsencrypt_cert
+  when: influxdb_tls_source == 'letsencrypt'
+
+# Let's Encrypt: influxd needs a certificate to start, and must be running to
+# get one, so the first run starts on a self-signed certificate.
+# letsencrypt.yml swaps it for the real one once the server is up.
+- name: TLS | Create the self-signed certificates
+  ansible.builtin.import_tasks: tls_selfsigned.yml
+  when: >-
+    influxdb_tls_source == 'selfsigned' or
+    (influxdb_tls_source == 'letsencrypt' and not __influxdb_letsencrypt_cert.stat.exists)
+
+- name: TLS | Install the supplied certificates
+  ansible.builtin.import_tasks: tls_provided.yml
+  when: influxdb_tls_source == 'provided'

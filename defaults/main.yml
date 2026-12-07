@@ -1,0 +1,220 @@
+---
+# =============================================================================
+# Platform
+# =============================================================================
+# Distributions accepted by preflight, as reported by ansible_facts['distribution'].
+# Enterprise Linux 9 and 10 are supported. Other Enterprise Linux rebuilds, such
+# as CentOS (Stream) or OracleLinux, can be added here but are not tested.
+influxdb_supported_distributions:
+  - RedHat
+  - AlmaLinux
+  - Rocky
+
+# =============================================================================
+# Package / repository
+# =============================================================================
+# InfluxDB 2.x is not in the base Enterprise Linux repositories: it comes from
+# InfluxData's own repository (repos.influxdata.com). Set
+# influxdb_manage_repo: false when the repository is managed elsewhere (a
+# mirror, a Satellite content view); the packages then come from whatever
+# repositories are enabled on the host.
+influxdb_manage_repo: true
+
+# The yum repository on Enterprise Linux. The release and architecture are
+# filled from the host's facts.
+influxdb_repo_baseurl: >-
+  https://repos.influxdata.com/rhel/{{ ansible_facts['distribution_major_version'] }}/{{ ansible_facts['architecture'] }}/stable
+# Keep the repository enabled for routine `dnf update`, or disable it and pin
+# influxdb_version so only this role changes the package.
+influxdb_repo_enabled: true
+# The full archive key. Current influxdb2 releases are signed with a signing
+# subkey that this key carries and the -compat key does not, so the compat key
+# (which ansible-role-telegraf uses) stops verifying once InfluxData rotates
+# the archive signing keys. The influxdata-archive-keyring package is an
+# alternative to importing the key.
+influxdb_repo_gpgkey: "https://repos.influxdata.com/influxdata-archive.key"
+influxdb_repo_gpgcheck: true
+
+# Exact release to install, e.g. "2.7.12"; "" (the default) installs the newest
+# version the package source offers. When set, the role checks the version
+# exists in the package source before changing anything.
+influxdb_version: ""
+
+# Extra OS packages installed alongside the influxdb2 server, from the host's
+# enabled repositories.
+influxdb_extra_packages: []
+
+# =============================================================================
+# Service
+# =============================================================================
+influxdb_service_enabled: true
+# started (default), stopped, reloaded or restarted. The restart handler only
+# acts while this is "started".
+influxdb_service_state: started
+
+# =============================================================================
+# Server configuration
+# =============================================================================
+# The role renders this file — the package's own config file, which its %post
+# script points influxd at through INFLUXD_CONFIG_PATH in /etc/default/influxdb2
+# (the unit's EnvironmentFile). It replaces the bolt/engine defaults the package
+# seeds there on first install.
+influxdb_config_path: /etc/influxdb/config.toml
+# Address the API listens on: "<host>:<port>". An empty host (":8086", the
+# package default) listens on every interface.
+influxdb_http_bind_address: ":8086"
+# debug, info or error.
+influxdb_log_level: info
+# Where the server keeps its bolt database and TSM engine. These are the
+# package's own defaults (the unit's StateDirectory); changing them moves the
+# data, which the role does not migrate.
+influxdb_bolt_path: /var/lib/influxdb/influxd.bolt
+influxdb_engine_path: /var/lib/influxdb/engine
+# Extra keys merged into the config file on top of the role's own, e.g.
+#   influxdb_config_extra:
+#     query-concurrency: 2048
+#     ui-disabled: true
+# Keys are the flat scalars `influxd print-config` shows: strings (quoted in
+# TOML), booleans and integers. Extra keys override the role's own.
+influxdb_config_extra: {}
+# Environment overrides in /etc/default/influxdb2 — INFLUXD_* names, which take
+# precedence over the config file. The role owns that file; put additions here,
+# e.g.
+#   influxdb_environment_extra:
+#     INFLUXD_SESSION_LENGTH: "120"
+influxdb_environment_extra: {}
+
+# =============================================================================
+# TLS
+# =============================================================================
+# selfsigned: the role creates a private CA and a server certificate.
+# provided: you supply certificates and keys in ssl_certificates.
+# letsencrypt: certbot gets and renews a certificate with the standalone
+# challenge (needs EPEL, public DNS and port 80 reachable from the internet).
+influxdb_tls_source: selfsigned
+influxdb_tls_dir: /etc/pki/influxdb
+# What the server uses, for every source. The key is group-readable by the
+# influxdb user (the unit runs as that user, and a key it cannot read leaves
+# the start script waiting forever): 0644 crt, 0640 root:influxdb key.
+influxdb_tls_cert_path: "{{ influxdb_tls_dir }}/server.crt"
+influxdb_tls_key_path: "{{ influxdb_tls_dir }}/server.key"
+influxdb_tls_ca_path: "{{ influxdb_tls_dir }}/ca.crt"
+# 1.0, 1.1, 1.2 or 1.3. The server's own default is 1.2.
+influxdb_tls_min_version: "1.2"
+# Restrict the accepted cipher suites to the server's strong default set.
+influxdb_tls_strict_ciphers: false
+
+# provided: each entry is written to <influxdb_tls_dir>/<name>.crt (0644) and
+# <name>.key (0640 root:influxdb). Put any intermediate certificates in
+# certificate.content, after the server certificate. Keep the keys in Ansible
+# Vault, and without a passphrase, because influxd can't prompt for one.
+# - name: "{{ ansible_facts['fqdn'] }}"
+#   certificate:
+#     content: |
+#       -----BEGIN CERTIFICATE-----
+#       ...
+#       -----END CERTIFICATE-----
+#   key:
+#     content: !vault |
+#       $ANSIBLE_VAULT;1.1;AES256
+#       ...
+ssl_certificates: []
+# Entry the server uses. Empty: the entry named after the host's FQDN, else
+# the first entry.
+influxdb_tls_default_certificate: ""
+
+# letsencrypt: true accepts the CA's subscriber agreement. Read it first.
+influxdb_letsencrypt_terms_agreed: false
+influxdb_letsencrypt_email: ""
+# One certificate covers these names; each name must reach this host on
+# port 80, which certbot's standalone challenge serves while the server runs.
+influxdb_letsencrypt_domains:
+  - "{{ ansible_facts['fqdn'] }}"
+# Staging, for trying things out: https://acme-staging-v02.api.letsencrypt.org/directory
+influxdb_letsencrypt_server: https://acme-v02.api.letsencrypt.org/directory
+# rsa or ecdsa.
+influxdb_letsencrypt_key_type: rsa
+influxdb_letsencrypt_rsa_key_size: 3072
+influxdb_letsencrypt_elliptic_curve: secp384r1
+# Extra arguments for certbot certonly.
+influxdb_letsencrypt_extra_args: []
+# certbot comes from EPEL. Set to false only if EPEL (or a mirror of it) is
+# already configured.
+influxdb_epel_manage: true
+
+influxdb_tls_selfsigned_common_name: "{{ ansible_facts['fqdn'] }}"
+# SANs cover the FQDN, the short hostname, localhost, the loopback address and
+# the host's own address — clients (and the lab tests) dial the server by
+# address.
+influxdb_tls_selfsigned_subject_alt_names: >-
+  {{ (['DNS:' ~ ansible_facts['fqdn'],
+       'DNS:' ~ ansible_facts['hostname'],
+       'DNS:localhost',
+       'IP:127.0.0.1',
+       'IP:' ~ ansible_facts['default_ipv4']['address']] | unique) }}
+influxdb_tls_selfsigned_key_type: RSA
+influxdb_tls_selfsigned_key_size: 3072
+influxdb_tls_selfsigned_digest: sha256
+influxdb_tls_selfsigned_ca_days: 3650
+influxdb_tls_selfsigned_days: 825
+influxdb_tls_selfsigned_renew_days: 30
+
+# =============================================================================
+# First-run setup
+# =============================================================================
+# When the database is empty, the role runs `influx setup` once: organization,
+# bucket, admin user and token, so clients (e.g. ansible-role-telegraf) can
+# connect immediately. The check is the server's own /api/v2/setup endpoint,
+# so re-runs skip it. Needs the influx CLI (the influxdb2-cli package), which
+# the role installs while this is true.
+influxdb_setup: true
+influxdb_setup_org: ""
+influxdb_setup_bucket: ""
+influxdb_setup_username: admin
+# Required when influxdb_setup is true. The server enforces password strength
+# only with its own --strong-passwords flag.
+influxdb_setup_password: ""
+# Auth token for the user. Empty: the CLI generates one and stores it in the
+# CLI profile (see influxdb_setup_configs_path).
+influxdb_setup_token: ""
+# How long the bucket retains data ("72h", "30d", ...); "0" or empty keeps it
+# forever.
+influxdb_setup_retention: ""
+# Skip TLS certificate verification for the setup call. The self-signed and
+# provided CAs are not in the system trust, so this is true by default.
+influxdb_setup_skip_verify: true
+# Where the CLI stores its profile. Empty: the CLI default (~/.influxdbv2/configs
+# for the user the setup runs as — root under become).
+influxdb_setup_configs_path: ""
+# Name of the profile entry. The CLI requires one when other profiles already
+# exist; set it when in doubt.
+influxdb_setup_config_name: ""
+
+# =============================================================================
+# Firewall
+# =============================================================================
+influxdb_firewalld_manage: true
+influxdb_firewalld_zone: public
+
+# =============================================================================
+# SELinux
+# =============================================================================
+# influxd ships no SELinux policy and runs unconfined, so the default paths
+# need no labeling. Add file contexts here when you relocate the config, TLS
+# or data directories, e.g.
+#   influxdb_selinux_fcontexts:
+#     - target: /srv/influxdb(/.*)?
+#       setype: var_lib_t
+influxdb_selinux_manage: true
+influxdb_selinux_fcontexts: []
+
+# =============================================================================
+# Retries
+# =============================================================================
+# Retries for tasks that download (GPG key, packages) or query the repository.
+influxdb_task_retries: 3
+influxdb_task_delay: 15
+# dnf repository per-request timeout (seconds) and download retries.
+influxdb_repo_timeout: 120
+influxdb_repo_retries: 10
+influxdb_dnf_lock_timeout: 300

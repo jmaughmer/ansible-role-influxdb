@@ -1,0 +1,22 @@
+---
+- name: Config | Render the server configuration
+  ansible.builtin.template:
+    src: config.toml.j2
+    dest: "{{ influxdb_config_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart influxdb
+
+# The unit reads this file as its EnvironmentFile. The package's %post script
+# seeds it with INFLUXD_CONFIG_PATH; the role owns the wiring (and any
+# influxdb_environment_extra overrides), because INFLUXD_* variables take
+# precedence over the config file.
+- name: Config | Render the service environment file
+  ansible.builtin.template:
+    src: sysconfig.j2
+    dest: /etc/default/influxdb2
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart influxdb

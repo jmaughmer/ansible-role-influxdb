@@ -1,0 +1,81 @@
+---
+# Internal variables, evaluated lazily.
+
+__influxdb_supported_major_versions: ["9", "10"]
+
+# community.crypto needs python3-cryptography on the target.
+__influxdb_tls_packages: [python3-cryptography]
+# The influx CLI: first-run setup runs `influx setup`. It is not a dependency
+# of the influxdb2 package.
+__influxdb_cli_packages: [influxdb2-cli]
+# Only certbot needs EPEL; everything else comes from InfluxData's repository.
+__influxdb_letsencrypt_packages: [certbot]
+__influxdb_selinux_packages:
+  - policycoreutils-python-utils
+  - python3-libselinux
+  - python3-policycoreutils
+
+# Supplied certificates. Only the names are read here, so nothing below can
+# carry a private key.
+__influxdb_ssl_certificate_names: "{{ ssl_certificates | map(attribute='name', default='') | list }}"
+# Any variable that becomes part of a file name: ssl_certificates names.
+# No slashes, spaces or "..".
+__influxdb_file_name_pattern: '^(?!.*\.\.)[A-Za-z0-9_*][A-Za-z0-9._*-]*$'
+__influxdb_tls_default_certificate: >-
+  {{ influxdb_tls_default_certificate if influxdb_tls_default_certificate | length > 0
+     else (ansible_facts['fqdn'] if ansible_facts['fqdn'] in __influxdb_ssl_certificate_names
+           else __influxdb_ssl_certificate_names | first | default('')) }}
+
+# The port and host the API listens on, for the setup call and the firewall.
+# ":8086" and "0.0.0.0:8086" both listen on every interface and are dialed on
+# localhost; a specific bind address is dialed directly.
+__influxdb_bind_host: "{{ influxdb_http_bind_address.split(':') | first }}"
+__influxdb_bind_port: "{{ influxdb_http_bind_address.split(':') | last }}"
+__influxdb_api_host: >-
+  {{ __influxdb_bind_host if __influxdb_bind_host | length > 0
+     and __influxdb_bind_host != '0.0.0.0' else 'localhost' }}
+__influxdb_api_url: "https://{{ __influxdb_api_host }}:{{ __influxdb_bind_port }}"
+
+# The configuration the role renders: its own keys (the package's seeded
+# defaults plus the server settings), with whatever influxdb_config_extra adds
+# on top. Flat scalars only — see the template for the value rendering.
+__influxdb_config: >-
+  {{ {
+       'bolt-path': influxdb_bolt_path,
+       'engine-path': influxdb_engine_path,
+       'http-bind-address': influxdb_http_bind_address,
+       'log-level': influxdb_log_level,
+       'tls-cert': influxdb_tls_cert_path,
+       'tls-key': influxdb_tls_key_path,
+       'tls-min-version': influxdb_tls_min_version,
+       'tls-strict-ciphers': influxdb_tls_strict_ciphers | bool,
+     }
+     | combine(influxdb_config_extra, recursive=True) }}
+
+# Let's Encrypt. certbot names the certificate after the first domain.
+__influxdb_letsencrypt_name: "{{ influxdb_letsencrypt_domains | first }}"
+__influxdb_letsencrypt_live_dir: "/etc/letsencrypt/live/{{ __influxdb_letsencrypt_name }}"
+# The deploy hook runs on every renewal (certbot saves it with the certificate):
+# re-copy the renewed files into the role's TLS directory with permissions the
+# influxdb user can read, then restart. certbot writes 0600 root:root keys in
+# 0700 root:root directories, which the unit's user cannot traverse.
+__influxdb_letsencrypt_deploy_hook: >-
+  {{ 'cp -L ' ~ __influxdb_letsencrypt_live_dir ~ '/fullchain.pem ' ~ influxdb_tls_cert_path
+     ~ ' && cp -L ' ~ __influxdb_letsencrypt_live_dir ~ '/privkey.pem ' ~ influxdb_tls_key_path
+     ~ ' && chown root:root ' ~ influxdb_tls_cert_path
+     ~ ' && chgrp influxdb ' ~ influxdb_tls_key_path
+     ~ ' && chmod 0640 ' ~ influxdb_tls_key_path
+     ~ ' && systemctl restart influxdb' }}
+__influxdb_certbot_argv: >-
+  {{ ['certbot', 'certonly', '--standalone',
+      '--non-interactive', '--agree-tos', '--no-eff-email',
+      '--email', influxdb_letsencrypt_email,
+      '--server', influxdb_letsencrypt_server,
+      '--cert-name', __influxdb_letsencrypt_name,
+      '--domains', influxdb_letsencrypt_domains | join(','),
+      '--keep-until-expiring', '--expand',
+      '--key-type', influxdb_letsencrypt_key_type]
+     + (['--rsa-key-size', influxdb_letsencrypt_rsa_key_size | string] if influxdb_letsencrypt_key_type == 'rsa'
+        else ['--elliptic-curve', influxdb_letsencrypt_elliptic_curve])
+     + ['--deploy-hook', __influxdb_letsencrypt_deploy_hook]
+     + influxdb_letsencrypt_extra_args }}

@@ -1,0 +1,49 @@
+---
+# Runs once the server is up with the firewall open, so the standalone
+# challenge can be answered. A certificate that isn't due for renewal is left
+# alone, without contacting the CA. If this fails, the server stays on the
+# certificate it has (the self-signed bootstrap, or the previous one).
+#
+# The restart and re-copy on renewal is an inline deploy hook, not a script in
+# renewal-hooks/deploy, because fapolicyd would stop certbot from executing a
+# script that isn't from an RPM.
+- name: Let's Encrypt | Request the certificate
+  ansible.builtin.command:
+    argv: "{{ __influxdb_certbot_argv }}"
+  register: __influxdb_certbot
+  changed_when: "'no action taken' not in (__influxdb_certbot.stdout ~ __influxdb_certbot.stderr)"
+  notify: Restart influxdb
+
+# certbot writes 0600 root:root keys in 0700 root:root directories; the unit's
+# user cannot read or traverse them. Copy the files into the role's TLS
+# directory with permissions the influxdb user can read. The deploy hook
+# re-copies them on every renewal.
+- name: Let's Encrypt | Install the certificate
+  ansible.builtin.copy:
+    remote_src: true
+    src: "{{ __influxdb_letsencrypt_live_dir }}/{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: fullchain.pem, dest: "{{ influxdb_tls_cert_path }}", group: root, mode: "0644" }
+    - { src: privkey.pem, dest: "{{ influxdb_tls_key_path }}", group: influxdb, mode: "0640" }
+  loop_control:
+    label: "{{ item.dest }}"
+  notify: Restart influxdb
+
+# certbot creates these directories under etc_t, not the cert_t the policy wants.
+- name: Let's Encrypt | Restore file contexts on the Let's Encrypt files
+  ansible.builtin.command: restorecon -R -v /etc/letsencrypt
+  register: __influxdb_letsencrypt_restorecon
+  changed_when: __influxdb_letsencrypt_restorecon.stdout | length > 0
+  when:
+    - influxdb_selinux_manage | bool
+    - ansible_facts['selinux']['status'] | default('disabled') == 'enabled'
+
+- name: Let's Encrypt | Enable certificate renewal
+  ansible.builtin.systemd:
+    name: certbot-renew.timer
+    state: started
+    enabled: true

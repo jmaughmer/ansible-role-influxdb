@@ -1,0 +1,114 @@
+---
+# A private CA for this server, and a server certificate it signs. Clients
+# trust ca.crt.
+
+# Other certificate sources leave links at these paths. Writing through a link
+# would overwrite the supplied file it points to.
+- name: TLS | Look for links at the certificate paths
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+  loop:
+    - "{{ influxdb_tls_cert_path }}"
+    - "{{ influxdb_tls_key_path }}"
+  register: __influxdb_tls_paths
+
+- name: TLS | Remove links left by another certificate source
+  ansible.builtin.file:
+    path: "{{ item.stat.path }}"
+    state: absent
+  loop: "{{ __influxdb_tls_paths.results | selectattr('stat.islnk', 'defined') | selectattr('stat.islnk') | list }}"
+  loop_control:
+    label: "{{ item.stat.path }}"
+
+- name: TLS | Create the CA private key
+  community.crypto.openssl_privatekey:
+    path: "{{ influxdb_tls_dir }}/ca.key"
+    type: "{{ influxdb_tls_selfsigned_key_type }}"
+    size: "{{ influxdb_tls_selfsigned_key_size }}"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: TLS | Create the CA signing request
+  community.crypto.openssl_csr_pipe:
+    privatekey_path: "{{ influxdb_tls_dir }}/ca.key"
+    common_name: "InfluxDB CA {{ influxdb_tls_selfsigned_common_name }}"
+    use_common_name_for_san: false
+    basic_constraints: ["CA:TRUE", "pathlen:0"]
+    basic_constraints_critical: true
+    key_usage: [keyCertSign, cRLSign]
+    key_usage_critical: true
+    digest: "{{ influxdb_tls_selfsigned_digest }}"
+  register: __influxdb_ca_csr
+  changed_when: false
+
+- name: TLS | Create the CA certificate
+  community.crypto.x509_certificate:
+    path: "{{ influxdb_tls_ca_path }}"
+    csr_content: "{{ __influxdb_ca_csr.csr }}"
+    privatekey_path: "{{ influxdb_tls_dir }}/ca.key"
+    provider: selfsigned
+    selfsigned_digest: "{{ influxdb_tls_selfsigned_digest }}"
+    selfsigned_not_after: "+{{ influxdb_tls_selfsigned_ca_days }}d"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart influxdb
+
+- name: TLS | Create the server private key
+  community.crypto.openssl_privatekey:
+    path: "{{ influxdb_tls_key_path }}"
+    type: "{{ influxdb_tls_selfsigned_key_type }}"
+    size: "{{ influxdb_tls_selfsigned_key_size }}"
+    owner: root
+    # The unit runs as the influxdb user, and the start script waits forever
+    # (TimeoutStartSec=0) on a key it cannot read.
+    group: influxdb
+    mode: "0640"
+  notify: Restart influxdb
+
+- name: TLS | Create the server signing request
+  community.crypto.openssl_csr_pipe:
+    privatekey_path: "{{ influxdb_tls_key_path }}"
+    common_name: "{{ influxdb_tls_selfsigned_common_name }}"
+    subject_alt_name: "{{ influxdb_tls_selfsigned_subject_alt_names }}"
+    key_usage: [digitalSignature, keyEncipherment]
+    key_usage_critical: true
+    extended_key_usage: [serverAuth]
+    digest: "{{ influxdb_tls_selfsigned_digest }}"
+  register: __influxdb_server_csr
+  changed_when: false
+
+- name: TLS | Check the server certificate expiry and SANs
+  community.crypto.x509_certificate_info:
+    path: "{{ influxdb_tls_cert_path }}"
+    valid_at:
+      renew: "+{{ influxdb_tls_selfsigned_renew_days }}d"
+  register: __influxdb_cert_info
+  failed_when: false
+
+- name: TLS | Issue the server certificate
+  community.crypto.x509_certificate:
+    path: "{{ influxdb_tls_cert_path }}"
+    csr_content: "{{ __influxdb_server_csr.csr }}"
+    provider: ownca
+    ownca_path: "{{ influxdb_tls_ca_path }}"
+    ownca_privatekey_path: "{{ influxdb_tls_dir }}/ca.key"
+    ownca_digest: "{{ influxdb_tls_selfsigned_digest }}"
+    ownca_not_after: "+{{ influxdb_tls_selfsigned_days }}d"
+    # Reissue when the renewal window is open, or when the installed
+    # certificate does not cover every desired SAN (a changed address).
+    # community.crypto returns subject_alt_name as a flat list of prefixed
+    # strings ("DNS:name", "IP:addr"), NOT a dict — compare the entries
+    # directly. When the certificate is missing, both branches are harmless:
+    # the file simply gets created.
+    force: >-
+      {{ not (__influxdb_cert_info.valid_at.renew | default(true))
+         or (influxdb_tls_selfsigned_subject_alt_names
+             | difference(__influxdb_cert_info.subject_alt_name | default([]))
+             | length > 0) }}
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart influxdb

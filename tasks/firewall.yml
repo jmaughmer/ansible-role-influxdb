@@ -1,0 +1,23 @@
+---
+- name: Firewall | Gather service facts
+  ansible.builtin.service_facts:
+  when: influxdb_firewalld_manage | bool
+
+# The bind port, plus 80 for the Let's Encrypt standalone challenge, which
+# certbot answers on a running host. The lab cloud images ship without
+# firewalld, so the rules are only added while the service runs (the
+# ansible-role-apache pattern).
+- name: Firewall | Open firewalld for InfluxDB
+  ansible.posix.firewalld:
+    port: "{{ item }}/tcp"
+    zone: "{{ influxdb_firewalld_zone }}"
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: >-
+    {{ [__influxdb_bind_port]
+       + (['80'] if influxdb_tls_source == 'letsencrypt' else []) }}
+  when:
+    - influxdb_firewalld_manage | bool
+    - ansible_facts.services['firewalld.service'] is defined
+    - ansible_facts.services['firewalld.service'].state == 'running'

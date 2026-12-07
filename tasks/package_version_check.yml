@@ -1,0 +1,30 @@
+---
+# Runs only when a pinned install is about to happen. Confirms influxdb_version
+# exists in the package source before anything is changed. The index has to be
+# current to list a version published since the last update, so repoquery runs
+# against the live repository.
+- name: Install | Query available influxdb2 versions
+  ansible.builtin.command:
+    argv: >-
+      {{ ['dnf', '-q', 'repoquery', '--qf', '%{version}']
+         + (['--enablerepo=influxdata'] if influxdb_manage_repo | bool else [])
+         + ['influxdb2'] }}
+  register: __influxdb_available
+  until: __influxdb_available is not failed
+  retries: "{{ influxdb_task_retries }}"
+  delay: "{{ influxdb_task_delay }}"
+  changed_when: false
+  check_mode: false
+
+- name: Install | Verify the requested version is available
+  vars:
+    __influxdb_versions: >-
+      {{ __influxdb_available.stdout_lines | map('trim') | select('match', '^[0-9]') | unique | list }}
+  ansible.builtin.assert:
+    that:
+      - influxdb_version in __influxdb_versions
+    fail_msg: >-
+      influxdb2 {{ influxdb_version }} is not available from the InfluxData
+      repository on {{ inventory_hostname }}
+      (available: {{ (__influxdb_versions | sort | join(', ')) or 'none' }}).
+    quiet: true

@@ -1,0 +1,131 @@
+---
+- name: Assert supported platform
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == 'RedHat'
+      - ansible_facts['distribution'] in influxdb_supported_distributions
+      - ansible_facts['distribution_major_version'] in __influxdb_supported_major_versions
+    fail_msg: >-
+      This role supports RHEL-compatible systems 9 and 10 from
+      {{ influxdb_supported_distributions | join(', ') }}
+      (influxdb_supported_distributions), not
+      {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}.
+    quiet: true
+
+- name: Assert the service state
+  ansible.builtin.assert:
+    that: influxdb_service_state in ['started', 'stopped', 'reloaded', 'restarted']
+    fail_msg: influxdb_service_state must be started, stopped, reloaded or restarted.
+    quiet: true
+
+- name: Assert the version pin
+  ansible.builtin.assert:
+    that: influxdb_version is match('^[0-9]+\.[0-9]+\.[0-9]+$')
+    fail_msg: >-
+      influxdb_version must be an exact release like 2.7.12, or "" for the newest
+      version the package source offers.
+    quiet: true
+  when: influxdb_version | length > 0
+
+- name: Assert the bind address
+  ansible.builtin.assert:
+    that:
+      - influxdb_http_bind_address is match('^[^:]*:[0-9]+$')
+      - 1 <= (__influxdb_bind_port | int) <= 65535
+    fail_msg: >-
+      influxdb_http_bind_address must be "<host>:<port>" with a TCP port between 1
+      and 65535; an empty host (":8086") listens on every interface.
+    quiet: true
+
+- name: Assert the log level
+  ansible.builtin.assert:
+    that: influxdb_log_level in ['debug', 'info', 'error']
+    fail_msg: influxdb_log_level must be debug, info or error.
+    quiet: true
+
+- name: Assert the extra configuration and environment are mappings
+  ansible.builtin.assert:
+    that:
+      - influxdb_config_extra is mapping
+      - influxdb_environment_extra is mapping
+    fail_msg: influxdb_config_extra and influxdb_environment_extra must be mappings.
+    quiet: true
+
+- name: Assert the certificate source
+  ansible.builtin.assert:
+    that: influxdb_tls_source in ['selfsigned', 'provided', 'letsencrypt']
+    fail_msg: influxdb_tls_source must be "selfsigned", "provided" or "letsencrypt".
+    quiet: true
+
+- name: Assert the TLS minimum version
+  ansible.builtin.assert:
+    that: influxdb_tls_min_version in ['1.0', '1.1', '1.2', '1.3']
+    fail_msg: influxdb_tls_min_version must be "1.0", "1.1", "1.2" or "1.3".
+    quiet: true
+
+# These run on the list as a whole, with filters, so that no result holds a key.
+- name: Assert the supplied certificates are listed
+  ansible.builtin.assert:
+    that: ssl_certificates | length > 0
+    fail_msg: >-
+      influxdb_tls_source "provided" needs at least one entry in ssl_certificates, each with
+      name, certificate.content and key.content.
+    quiet: true
+  when: influxdb_tls_source == 'provided'
+
+- name: Assert the supplied certificate entries
+  ansible.builtin.assert:
+    that:
+      - ssl_certificates | selectattr('certificate', 'undefined') | list | length == 0
+      - ssl_certificates | selectattr('certificate', 'none') | list | length == 0
+      - ssl_certificates | selectattr('key', 'undefined') | list | length == 0
+      - ssl_certificates | selectattr('key', 'none') | list | length == 0
+      - ssl_certificates | selectattr('certificate.content', 'undefined') | list | length == 0
+      - ssl_certificates | selectattr('key.content', 'undefined') | list | length == 0
+      - __influxdb_ssl_certificate_names | reject('match', __influxdb_file_name_pattern) | list | length == 0
+      - __influxdb_ssl_certificate_names | unique | length == __influxdb_ssl_certificate_names | length
+    fail_msg: >-
+      Every entry in ssl_certificates needs certificate.content, key.content and a unique name
+      that is safe as a file name (letters, digits, and . _ - *; no slashes, spaces or "..").
+    quiet: true
+  when: influxdb_tls_source == 'provided'
+
+- name: Assert the default certificate exists
+  ansible.builtin.assert:
+    that: __influxdb_tls_default_certificate in __influxdb_ssl_certificate_names
+    fail_msg: influxdb_tls_default_certificate must be the name of an entry in ssl_certificates.
+    quiet: true
+  when: influxdb_tls_source == 'provided'
+
+- name: Assert the Let's Encrypt settings
+  ansible.builtin.assert:
+    that:
+      - influxdb_letsencrypt_terms_agreed | bool
+      - influxdb_letsencrypt_email | length > 0
+      - influxdb_letsencrypt_domains | length > 0
+      - influxdb_letsencrypt_domains | select('search', '[*]') | list | length == 0
+      - influxdb_letsencrypt_key_type in ['rsa', 'ecdsa']
+      - influxdb_service_state == 'started'
+    fail_msg: >-
+      influxdb_tls_source "letsencrypt" needs influxdb_letsencrypt_terms_agreed true (it accepts the
+      CA's subscriber agreement for you), influxdb_letsencrypt_email, influxdb_letsencrypt_domains with
+      no wildcards (the standalone challenge can't validate those), influxdb_letsencrypt_key_type "rsa"
+      or "ecdsa", and influxdb_service_state "started", because the standalone challenge binds port 80
+      on a running host.
+    quiet: true
+  when: influxdb_tls_source == 'letsencrypt'
+
+- name: Assert the first-run setup settings
+  ansible.builtin.assert:
+    that:
+      - influxdb_setup_org | length > 0
+      - influxdb_setup_bucket | length > 0
+      - influxdb_setup_username | length > 0
+      - influxdb_setup_password | length > 0
+      - influxdb_setup_retention == '' or influxdb_setup_retention is match('^[0-9]+[a-zµ]*$')
+    fail_msg: >-
+      influxdb_setup needs influxdb_setup_org, influxdb_setup_bucket,
+      influxdb_setup_username and influxdb_setup_password; influxdb_setup_retention is
+      a duration like "72h", or "0" (or empty) to keep the data forever.
+    quiet: true
+  when: influxdb_setup | bool

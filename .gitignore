@@ -1,0 +1,8 @@
+.cache/
+*.retry
+__pycache__/
+.molecule/
+.ansible/
+# Vault secrets belong outside this repo, not beside the ciphertext they open.
+*vault-password*
+*vault_pass*

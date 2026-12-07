@@ -1,0 +1,16 @@
+---
+galaxy_info:
+  role_name: influxdb
+  namespace: jmaughmer
+  author: Justin Maughmer
+  description: >-
+    Install and configure InfluxDB 2.x on RHEL 9 and 10 from InfluxData's
+    repository, with TLS (self-signed, provided or Let's Encrypt) and
+    first-run onboarding
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: EL
+      versions: ["9", "10"]
+  galaxy_tags: [influxdb, influx, timeseries, database, monitoring, tls]
+dependencies: []

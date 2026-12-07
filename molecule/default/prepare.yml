@@ -1,0 +1,74 @@
+---
+# Runs once, after the VMs are created: the single play gets the boxes
+# ansible-ready. The lab templates self-configure labnet DNS since 2026-11-13,
+# but the resolv.conf task cures a DHCP hiccup, EL8 needs a modern Python for
+# ansible-core (the platform assert then rejects it), and the dnf priming
+# keeps a boot-time DNS stall from killing the first metadata fetch.
+# Privilege comes from the scenario's group_vars (ansible_become), because the
+# driver's SSH lands as a sudo user.
+#
+# The role needs no fixture of its own: it installs the server and CLI,
+# generates its TLS material and runs the onboarding during converge.
+- name: Get the VMs ready for ansible-core
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Wait for SSH to be up after first boot
+      ansible.builtin.wait_for_connection:
+
+    # The lab templates enable cloud-init's package_update_upgrade_install, so a
+    # fresh clone spends its first minutes running `dnf -y upgrade`. dnf takes its
+    # lock only after resolving, so a task that resolves inside that window plans
+    # against the pre-upgrade rpmdb and then reaches for an rpm the upgrade has
+    # already installed and deleted -- [Errno 2] on a /var/cache/dnf/*/packages
+    # path. Seen in ansible-role-bind, where cloud-init was still running three
+    # and a half minutes after boot. Wait for it to settle; it owns resolv.conf
+    # too.
+    - name: Wait for cloud-init to finish its boot-time work
+      ansible.builtin.raw: |
+        for i in $(seq 1 120); do
+          state=$(cloud-init status 2>/dev/null | sed -n 's/^status: //p')
+          case "$state" in
+            done) exit 0 ;;
+            error) echo 'cloud-init reported an error' >&2; exit 1 ;;
+          esac
+          sleep 5
+        done
+        echo 'cloud-init still running after 10 minutes' >&2
+        exit 1
+      changed_when: false
+
+    # The AlmaLinux cloud templates were first booted on the LAN, so they can
+    # carry a stale /etc/resolv.conf that EL9's cloud images never update
+    # (NM dns=none; cloud-init owns the file). Rewrite it from the lease.
+    - name: Point resolv.conf at the labnet DNS from DHCP
+      ansible.builtin.raw: |
+        gw=$(ip -4 route | awk '/default via/ {print $3; exit}')
+        test -n "$gw"
+        dns=""
+        for d in $(nmcli -t -f IP4.DNS device show eth0 | cut -d: -f2); do
+          [ "$d" = "$gw" ] && dns=$d
+        done
+        printf 'nameserver %s\n' "${dns:-$gw}" > /etc/resolv.conf
+      changed_when: true
+
+    # Current ansible-core refuses a target whose only Python is 3.6 (RHEL 8);
+    # raw needs no Python on the target, so install 3.11 before the platform
+    # assert has a chance to reject the box.
+    - name: Install Python 3.11 on EL8 hosts
+      ansible.builtin.raw: >-
+        /bin/sh -c "if grep -q ' release 8' /etc/redhat-release
+        && ! rpm -q --quiet python3.11;
+        then dnf -y -q install python3.11 && echo installed; fi"
+      register: el8_python
+      changed_when: "'installed' in el8_python.stdout"
+
+    # Labnet DNS can hiccup while several VMs boot at once, which used to
+    # kill a first dnf call (Curl error 6). Prime name and metadata here with
+    # bounded retries; the dnf below then finds fresh metadata.
+    - name: Prime DNS and dnf metadata
+      ansible.builtin.raw: >-
+        /bin/sh -c "for i in 1 2 3 4 5; do
+        if getent hosts mirrors.almalinux.org && dnf -y -q makecache;
+        then exit 0; fi; sleep 10; done; exit 1"
+      changed_when: false

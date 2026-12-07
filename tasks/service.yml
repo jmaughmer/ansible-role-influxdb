@@ -1,0 +1,27 @@
+---
+# On a host that has never been provisioned, the unit does not exist yet, and
+# the systemd module hard-fails on a missing unit even in --check mode. Guard
+# with an installed-binary check (stat runs even in --check, so the guard stays
+# truthful there).
+#
+# The packaged start script waits forever (TimeoutStartSec=0) on the server's
+# /ready endpoint, so a task that completes here means the API is up — with one
+# exception to know about: a TLS key the influxdb user cannot read makes
+# influxd exit at once and the start script loop without end, leaving the unit
+# "activating". Every certificate source this role manages writes the key
+# 0640 root:influxdb for that reason.
+- name: Service | Check whether influxd is installed
+  ansible.builtin.stat:
+    path: /usr/bin/influxd
+  register: __influxdb_bin
+  check_mode: false
+
+- name: Service | Enable and start influxdb
+  ansible.builtin.systemd:
+    name: influxdb
+    state: "{{ influxdb_service_state }}"
+    enabled: "{{ influxdb_service_enabled }}"
+  when: __influxdb_bin.stat.exists | default(false)
+
+- name: Service | Flush handlers so new configuration is active
+  ansible.builtin.meta: flush_handlers

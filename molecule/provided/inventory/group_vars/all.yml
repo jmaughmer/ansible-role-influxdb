@@ -1,0 +1,171 @@
+---
+# Test data only: throwaway certificates (valid 100 years) from a throwaway CA
+# generated with openssl on 2026-12-07. The keys are committed in plain text ON
+# PURPOSE: this CA signs nothing real, and vaulting these keys is what made the
+# old scenario keep a vault password file inside the repo. The scenario runs
+# with no vault password at all (see README "Testing").
+
+# The driver's SSH lands as a sudo user (unlike a container's root); with a
+# links-based inventory molecule skips inline provisioner group_vars, so this
+# has to live here (lab standard: molecule-labnet/README.md).
+ansible_become: true
+
+molecule_test_ca: |
+  -----BEGIN CERTIFICATE-----
+  MIIEHDCCAoSgAwIBAgIUcEm8CBdQfRncMiE9UR7ZTE79QtYwDQYJKoZIhvcNAQEL
+  BQAwGzEZMBcGA1UEAwwQTW9sZWN1bGUgVGVzdCBDQTAgFw0yNjEyMDcxNTU1NTVa
+  GA8yMTI2MTExMzE1NTU1NVowGzEZMBcGA1UEAwwQTW9sZWN1bGUgVGVzdCBDQTCC
+  AaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBALdhoEl5KS7rOb75heDFw5Gx
+  OBIMo6tQzBIeDgEq++YGSSqAHIkAkoDIDXd/FbJGXKN4ivW7ZcdKjeDI4LitY2lr
+  S3o6WTi8xozeNCP8TIzHEJlnnMR+3g7kNX15XZUCFObUowuFS6DwQ3us2EzR26+Y
+  r+GEacPL8Sd74wgX8vlh9QWp+7rdXaCCRGCS1DAiEi7IAQS2nchY9xGsl2Y8V7Gd
+  SI4XWoxuuq98Aaew4Zf7ZIF+SfUhVsOUftS276qNQ3BBZWQVsrAg1wiTZBujDBtK
+  VnNLVSTBnh/922OcHxnTv10nT4vo46icvMWPCcQmcqpUdFSLqdMeQFUpkLdoJet7
+  oFoe5pWIw/JV4F9kOKGxOPB9+NwwN+VbH8oWgpThNFMC+/3LCsOycPbzvMrl/N2k
+  chiDANlKZffZChZnN97fO2mNjBpT2U9kIruYbGM+C3ycWjHI5AA05YYT0Ry8Ujdw
+  ggIRFfQVxmAJDczfSeIN0+nNXVz3rdjGEWJIWkJcjQIDAQABo1YwVDAdBgNVHQ4E
+  FgQUN7XRxxbryxbCvLxleVs6jeurqrcwHwYDVR0jBBgwFoAUN7XRxxbryxbCvLxl
+  eVs6jeurqrcwEgYDVR0TAQH/BAgwBgEB/wIBADANBgkqhkiG9w0BAQsFAAOCAYEA
+  Ak70AuDUxtkN3oIWv9GZhg+/JqBfT3Nc2tmaDNjASSJMqSuycqAHBQ1G/2yLQfp2
+  /muXkOLtiC10CZldLBT0Fq7SOLhsCjGLZTa8wWP6YVEYaYcPJ+E4N8qrBFw1/jfG
+  zBICBPTUTzrTb8oPtsQ9IjMfWWXGermJBF11umqafLRV3Fdd5wfkZydm/ZKVTWxb
+  EBDReyt8Dj0at5BITapMy/Hw/PTJ5OeNvdTuCjmoh19vAFjIQUHyield3+hJLcKX
+  F0zCHsX3bSfSrUfRs5tzYkG1+vQTGM6+k8X1cemQeEnjUbZ3CJOONBsq8MJwgq8L
+  J+U/Se9zx7l2ZOqW96ZfsEc9ulehM1q6QwOIjN0GrjYUV6PIQ4nX2dvNrab1xZEP
+  EK9UCyWYczkEJuaTQCHfHralJJ4YN8OPTH9TgFgeppHHd8T3gV8SSDbJI3UTeDt3
+  VAIdTTkDzwuu1i39NS1f9BPTdwUHlR3qtcIlMygcfYVLVeVjIzxu7TzMAVE/EGfK
+  -----END CERTIFICATE-----
+molecule_cert: |
+  -----BEGIN CERTIFICATE-----
+  MIIEZzCCAs+gAwIBAgIUUYxfOUIvoYVKoosZb4cFkpxiSkMwDQYJKoZIhvcNAQEL
+  BQAwGzEZMBcGA1UEAwwQTW9sZWN1bGUgVGVzdCBDQTAgFw0yNjEyMDcxNTU1NTVa
+  GA8yMTI2MTExMzE1NTU1NVowIDEeMBwGA1UEAwwVbW9sZWN1bGUuZXhhbXBsZS50
+  ZXN0MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAnM4JGv8GSlrWW5in
+  uzEWTRu0XdbxgVKOiS6FqVKFYRfwth+6Tb9++HWN8pDro3uHto9kpi+Qw8gGeeFn
+  iRYj6W5cMVaUCldvZpdiR4q9CfSeYPv3MZawEzMN5LgPf8sSZlvhp2Wwn3UgYPal
+  GQepAuu86SmfSKUM2kNeQ8qJ4bpgPBV/ScgenpUXAmUjnlFn0EzdP+ZNw7ysnR5e
+  ekvHJJb2Zyt0lQuvEnZA+bNbyonBsHM/m1sPMo+KUJcv12j4jai/I/Wd46XIJC+2
+  SG1WipX1DG94XiMOXtc/i9r8DB90C0cBij+OQHDnmIMZSTbaNtGq3yqNtq3kSiz1
+  ict2LYp/OmZek959BiZnsWZEymsRK44gD2PucH28/1BbCLBYDKeZeOZbYrP4cvHW
+  SnYTizTuPkOVupSakD/hc4nbhaGAlf/dbKYIvuj5p+WwY/kFkdhsqohKKvzvyr1N
+  T2zjvb1UTY/z/d5/i6IQpsMIk+LW91KFX94+x8ClVjM5EJztAgMBAAGjgZswgZgw
+  JgYDVR0RBB8wHYIVbW9sZWN1bGUuZXhhbXBsZS50ZXN0hwR/AAABMAkGA1UdEwQC
+  MAAwDgYDVR0PAQH/BAQDAgWgMBMGA1UdJQQMMAoGCCsGAQUFBwMBMB0GA1UdDgQW
+  BBRSmM4BsPVZPjnwmdAbLq6r8TxfizAfBgNVHSMEGDAWgBQ3tdHHFuvLFsK8vGV5
+  WzqN66uqtzANBgkqhkiG9w0BAQsFAAOCAYEArEMR3m0pJZ70PPPh9GwA42R4ple+
+  b4CZ0oGH8FmhpO9xErQkmVyhNEvV8IQoONN9S2GvDr64pbyTJF4RHq8twe4Hfu5R
+  TuuuRTHwe3tLads2mvztBYMCs8oyRlNPrhCukaqSTRhxiYp6BTJElaQhs0ADZ2vw
+  XyKPZHvvDy0UQNoRRnwLtbi7D2MwzRzKMRydPbz0epEJvt8aGg37rXc/cY7z6u3Q
+  /4anqz2tfwwgavo6W8IbFCrLvm6TSAS/2eQd/D84HO36yCp/Tup1zLyWw8W3QRDV
+  uoE1tPpO1RspeI2n4hzSPrSUDDFJkHut2IKs+hGtQ0SJSNyJMFSWtSAQ6iAhaCly
+  5aXUA5V9QfvpIscMYk/jJ02J9/cND0N/J7429HN3HFF6d6StrnUi5lUzjBeeGW9V
+  +Zpcv7fkleU+NtPmDkXa5az+iaBiy7YbML7EaTO+jKcpf2BJwSMmeeDAH4ts+lFr
+  N4C38Sx4P7/xtW9W6O1RHkIUTm9vsF9LkfCo
+  -----END CERTIFICATE-----
+molecule_key: |
+  -----BEGIN PRIVATE KEY-----
+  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
+  eZ4skli95IuIJeUjaWWTTQ==
+  -----END PRIVATE KEY-----
+molecule_key_other: |
+  -----BEGIN PRIVATE KEY-----
+  MIIG/gIBADANBgkqhkiG9w0BAQEFAASCBugwggbkAgEAAoIBgQC3frimc7ljqn/a
+  CBsg/u2I3ija8SZ/o5hI1+D2+lvjev1+FPlgfPylTuY4O7Hq3yWZMRhRclY2PnCy
+  iBc6MqWke5RM/5goHnhjTp1W0rZ13+Vaacd8G/qF3lln25CDVVVngTUQHGd3HBoG
+  rVyCO9FJ/aeL+RyQ1/neUKQfNM788sKZDVjpUHQ4WHMgnViXvcFfobBL0OXyCiYc
+  jYRiX+o6mlq/XEqI3sQI/tlcs1Ax2IVPu6rlx/03vCToUtyu8gmvrzb3ZYJiO4s9
+  QKC+k1pDAyq60L8tgdQOrhEO76fYs8/WTPJ/1T4rsFx+49DcCy+npz9HPKZ3Q9By
+  9UueD4/U5gW5k2Id7Q2tQSrPbKp9YaZLIsBga/BHc/9D4utdqpndBYXN/b833jST
+  Fpc2lscDy7OJHCtzozAKuBSB1uAXVx0906UoAYZzRx94JSKDUoSrC2R+6zHWT9kA
+  a3/EYJaSy4wSoQ38wMBH5tBj7Ld6C60/7M3/0uqB9B/JLJKspMMCAwEAAQKCAYBO
+  tKmiJ+ggklzlme19ASvEtbnjc2V2gSbMM+C4PxnT4IjDoF543xOFGmsQOratTkqz
+  w0Wxha/p821mfo4r9dZrz2AEiOtsZelweyNsvtPpioA3gEDDAMM70Wwa6qg5VQxd
+  aaPnha9xfRnCvHB+Igc6y/SmStNQY3s3OvKyufWAtOX4PSviY5J+Kp4zIpqB96/u
+  g415b6B56ZWAUMk0Yvy2Z0e+ZelIfPir/RghtX4T61H/Kbl7dwUrd2WDSyuCVKlL
+  k6IMXLOOOR0Dhn21aeqGJOTc13IZalxa/OkJe7tpjfOJoKOG+AsZbTTMjAWmmPxv
+  LM4wYaU/oHjvJc3EtkuM5EHs+TF33gaeoip6k8Mkj2P+Sd7UQlgjaIx8g4tatRpm
+  ngduSyPLRX51ynun6Ovfy9bE2NAYpH6Cv0/AaoljwUIIXxsDm3WeHy0cy7GprgYC
+  MWAjyeA/22Dcq06bzn15Kt+tYoNh3DQo+VUKIDDaawlcVDh5N/1Way/MP8CK+hEC
+  gcEA/uAhMw0Sa+kKUysbi8KCKutC2GN/AeRNoqOgwQK8CfTdyHtmjpDlL7rLnWUX
+  Cm9nY3bDRjjVQnK5H3cizfOcgZqKLkTL4UDy6Ki57C54/Euu5AqiSrbICyk4QCkf
+  iZf1ooxwn5MnRrg7E5JtN8mQNtPsLzIvuvv0lKAA+A1tao9lZxA6YsutiXnM+7WP
+  SgkNyFi586bl1Rf3+wkEhq2H6Pa0RI2zjajWfRl6bLMEfObQ6Qyqgnmas1UJQSku
+  MSTRAoHBALhN+Hcr0ZpKcRlV06DNr0DroejKKPQb6bh+19QID4k2FNUj2ViAmlcc
+  tcCgD1c7qud5Z5t5aw+GxzKlhAcVH1nfLiRypEUsc/kqx2yHC/VCBUjZ89+AbwDJ
+  KgY+WT0DIHxZN5o/BnW0vLF0XltEm5NpBKFGahojLjoMmNkHMvzS9T7lJ5mwSat7
+  EP+dF4MS9luOjwx5v+WzWBIegmg5Kcce42ClKDlgHy83DHyoaFj5ft3/qf2BnShV
+  XZRaSJOlUwKBwQDohXckSN+ufNtDhsdJmLkCCMFiAltjUXIWV2sXyrPb7X3MIfAt
+  TjkYczTBMfF0PrA2yKlbzguY5GrJLvocpAv7HQ7FKVRK+uLgqNV9h+QuX6l9N8pZ
+  mSklLYS43At+jpi0o6U3n5ssZHTY5TQougWMT4hggkuTLbszQEnCAxX4Kjwba22o
+  piJ6khkU5c2EgIAHcBKtG20AHC7K4a40Y+ni+fb5t8DAEvEjDfRnaGZGwJiElF6W
+  S/R7eK/Jt5UBlpECgcALegd73EWsFvCeBEMuY0CDiWjGpzgPo2FVdMiZ0nqtL6ny
+  b84L/c4emJIU0aLC6ttEmMHD47av+9ORqs7i5gTSwtwLtvvVtuPt4yUR9ALhnd/Y
+  XoIaK9Q9t0kfpGhILVarh563wy7yy3NolXd+tXH+pu574Heg8wng4YHvGcyqA7Tz
+  2q8xmdGslPhFApJBPkALCYCM5VP2yMk2L6ItPUoFtT2xefdcQ0kN1p63cIE28Spe
+  RppeR+DybwZpw4l7cDMCgcEAlQpkVqcFYaWKCq21Br+DbuRy5JLxpt56IeXjO3B6
+  HNHB8iu53IN+YXa5TTs6F1RkiznnSe4fkCmZEUY7S90aRRbR0nnJHMEehULsYud9
+  8gB0Y2mCugT9CuXUG752+ZzKK+lkEHMdXoIBopMF1UEu1uMBisjN/kUUKQtXTDME
+  21/1zROZCsK8K8yEcCSphzKeZP5velq47HGgzYBLYiVEDCiFn3YwhqhJmX+S7WR0
+  qYit7vOeW8HlAQ8fQC0suIuY
+  -----END PRIVATE KEY-----
+# Baseline the verify run restores between the rejection cases, so each case
+# fails only for its own reason.
+molecule_ssl_valid:
+  - name: molecule.example.test
+    certificate:
+      content: "{{ molecule_cert }}"
+    key:
+      content: "{{ molecule_key }}"
+
+# ---------------------------------------------------------------------------
+# Role inputs
+# ---------------------------------------------------------------------------
+influxdb_tls_source: provided
+# The only entry; also the FQDN fallback, so the server's stable
+# influxdb_tls_*_path names link to it.
+influxdb_tls_default_certificate: molecule.example.test
+ssl_certificates: "{{ molecule_ssl_valid }}"
+
+# First-run onboarding (the role runs it once; verify asserts the artifacts).
+influxdb_setup_org: molecule-org
+influxdb_setup_bucket: molecule-bucket
+influxdb_setup_username: molecule-admin
+influxdb_setup_password: molecule-password
+influxdb_setup_token: molecule-token
+influxdb_setup_config_name: molecule

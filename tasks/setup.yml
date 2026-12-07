@@ -1,0 +1,56 @@
+---
+# Runs once per database. The server's own /api/v2/setup endpoint says whether
+# onboarding is still allowed ({"allowed": true} on a fresh database), so
+# re-runs — and the idempotence step — skip the setup. The service task already
+# waited for the start script's readiness loop; the bounded wait below is belt
+# and braces, and the binary guard keeps a --check run on an unprovisioned host
+# honest.
+
+- name: Setup | Check whether influxd is installed
+  ansible.builtin.stat:
+    path: /usr/bin/influxd
+  register: __influxdb_setup_bin
+  check_mode: false
+
+- name: Setup | Wait for the InfluxDB API
+  ansible.builtin.uri:
+    url: "{{ __influxdb_api_url }}/health"
+    status_code: 200
+    validate_certs: false
+  register: __influxdb_health
+  until: __influxdb_health.status == 200
+  retries: 30
+  delay: 2
+  changed_when: false
+  when: __influxdb_setup_bin.stat.exists | default(false)
+
+- name: Setup | Ask the server whether onboarding is still allowed
+  ansible.builtin.uri:
+    url: "{{ __influxdb_api_url }}/api/v2/setup"
+    return_content: true
+    status_code: 200
+    validate_certs: false
+  register: __influxdb_setup_check
+  changed_when: false
+  when: (__influxdb_health.status | default(0)) == 200
+
+# no_log: the argv holds the password (and the token when set). The CLI writes
+# the profile; where it lands depends on influxdb_setup_configs_path.
+- name: Setup | Run the first-run setup
+  ansible.builtin.command:
+    argv: >-
+      {{ ['influx', 'setup', '--host', __influxdb_api_url, '--force']
+         + (['--skip-verify'] if influxdb_setup_skip_verify | bool else [])
+         + ['--org', influxdb_setup_org,
+            '--bucket', influxdb_setup_bucket,
+            '--username', influxdb_setup_username,
+            '--password', influxdb_setup_password]
+         + (['--token', influxdb_setup_token] if influxdb_setup_token | length > 0 else [])
+         + (['--retention', influxdb_setup_retention] if influxdb_setup_retention | length > 0 else [])
+         + (['--configs-path', influxdb_setup_configs_path] if influxdb_setup_configs_path | length > 0 else [])
+         + (['--name', influxdb_setup_config_name] if influxdb_setup_config_name | length > 0 else []) }}
+  no_log: true
+  # The task only runs while the server still allows onboarding, so when it
+  # runs it always changes the database.
+  changed_when: true
+  when: __influxdb_setup_check.json.allowed | default(false) | bool

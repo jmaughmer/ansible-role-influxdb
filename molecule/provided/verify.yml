@@ -1,0 +1,197 @@
+---
+# Covers the provided certificate path: what tls_provided.yml wrote, which
+# certificate the server serves over TLS, and that the role refuses hostile or
+# mismatched input instead of writing it.
+- name: Verify
+  hosts: all
+  gather_facts: true
+  tasks:
+    - name: Collect service state
+      ansible.builtin.service_facts:
+
+    - name: Assert influxdb is running
+      ansible.builtin.assert:
+        that: (ansible_facts.services.get('influxdb.service', {}).state | default('absent')) == 'running'
+        fail_msg: >-
+          influxdb.service is not running:
+          {{ ansible_facts.services.get('influxdb.service', {'state': 'absent'}).state }}
+
+    - name: Check the installed certificates and keys
+      ansible.builtin.stat:
+        path: "/etc/pki/influxdb/{{ item.path }}"
+      loop:
+        - { path: molecule.example.test.crt, user: root, group: root, mode: "0644" }
+        # The key is group-readable by the influxdb user: the unit runs as
+        # that user, and the start script waits forever on a key it cannot read.
+        - { path: molecule.example.test.key, user: root, group: influxdb, mode: "0640" }
+      loop_control:
+        label: "{{ item.path }}"
+      register: files
+
+    - name: Assert the keys are 0640 root:influxdb and the certificates are 0644
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.pw_name == item.item.user
+          - item.stat.gr_name == item.item.group
+          - item.stat.mode == item.item.mode
+        fail_msg: "{{ item.item.path }} is {{ item.stat }}"
+        quiet: true
+      loop: "{{ files.results }}"
+      loop_control:
+        label: "{{ item.item.path }}"
+
+    - name: Check the default certificate links
+      ansible.builtin.stat:
+        path: "{{ item.path }}"
+      loop:
+        - { path: /etc/pki/influxdb/server.crt, src: /etc/pki/influxdb/molecule.example.test.crt }
+        - { path: /etc/pki/influxdb/server.key, src: /etc/pki/influxdb/molecule.example.test.key }
+      loop_control:
+        label: "{{ item.path }}"
+      register: links
+
+    # molecule.example.test is the only entry (and the FQDN fallback), so the
+    # server's stable paths must point at it.
+    - name: Assert the default certificate links point at the fixture entry
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.lnk_target == item.item.src
+        fail_msg: "{{ item.item.path }} links to {{ item.stat.lnk_target | default('nothing') }}, expected {{ item.item.src }}"
+        quiet: true
+      loop: "{{ links.results }}"
+      loop_control:
+        label: "{{ item.item.path }}"
+
+    - name: Write the fixture files the checks below read
+      ansible.builtin.copy:
+        dest: "{{ item.dest }}"
+        content: "{{ item.content }}"
+        mode: "0644"
+      loop:
+        - { dest: /tmp/molecule-ca.crt, content: "{{ molecule_test_ca }}" }
+        - { dest: /tmp/molecule-server.crt, content: "{{ molecule_cert }}" }
+      loop_control:
+        label: "{{ item.dest }}"
+      changed_when: false
+
+    - name: The server serves the fixture certificate  # noqa: command-instead-of-module
+      ansible.builtin.shell: |
+        set -o pipefail
+        openssl s_client -connect 127.0.0.1:8086 </dev/null 2>/dev/null |
+          openssl x509 -noout -fingerprint -sha256
+      args:
+        executable: /bin/bash
+      register: served
+      changed_when: false
+
+    - name: Read the fixture certificate's fingerprint  # noqa: command-instead-of-module
+      ansible.builtin.command: openssl x509 -in /tmp/molecule-server.crt -noout -fingerprint -sha256
+      register: on_disk
+      changed_when: false
+
+    - name: Assert the served certificate is the fixture
+      ansible.builtin.assert:
+        that: served.stdout == on_disk.stdout
+        fail_msg: "the server served {{ served.stdout }}, but the fixture is {{ on_disk.stdout }}"
+        quiet: true
+
+    # The fixture CA signs the certificate; curl verifies the chain and the
+    # name. The lab DNS does not resolve the name, so --resolve pins it.
+    - name: The name chains-verify against the fixture CA  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        curl -sS --fail --cacert /tmp/molecule-ca.crt
+        --resolve molecule.example.test:8086:127.0.0.1
+        https://molecule.example.test:8086/health
+      register: ca_ok
+      changed_when: false
+
+    - name: Assert the health response over the verified TLS
+      ansible.builtin.assert:
+        that: "'\"status\":\"pass\"' in ca_ok.stdout"
+        fail_msg: "{{ ca_ok.stdout }}"
+
+    - name: Query the health endpoint (verification off — the fixture CA is not in the system trust)
+      ansible.builtin.uri:
+        url: https://localhost:8086/health
+        validate_certs: false
+        return_content: true
+        status_code: 200
+      register: health
+
+    - name: Assert the server is healthy
+      ansible.builtin.assert:
+        that: health.json.status == 'pass'
+        fail_msg: "{{ health.json | default(health) | to_json }}"
+
+    - name: List the organizations, authenticated with the token  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        influx org list --host https://localhost:8086 --skip-verify
+        --token molecule-token --hide-headers
+      register: orgs
+      changed_when: false
+
+    - name: Assert the onboarding created the organization
+      ansible.builtin.assert:
+        that: "'molecule-org' in orgs.stdout"
+        fail_msg: "{{ orgs.stdout }}"
+
+    # The lab VMs exist to cover what containers could not: SELinux enforcing.
+    - name: Assert SELinux is enforcing
+      ansible.builtin.assert:
+        that: ansible_facts.selinux.mode == 'enforcing'
+        fail_msg: SELinux is not enforcing
+
+    # -------------------------------------------------------------------------
+    # Rejections: the role's refusal is the point. Facts are already gathered
+    # (the role's assert needs the distribution facts). Each case resets the
+    # other inputs so the role can only fail for the reason under test.
+    # -------------------------------------------------------------------------
+    - name: Reject a certificate name that would escape the TLS directory
+      block:
+        - name: Set a certificate with a path-traversal name
+          ansible.builtin.set_fact:
+            ssl_certificates:
+              - name: ../escape
+                certificate:
+                  content: "{{ molecule_cert }}"
+                key:
+                  content: "{{ molecule_key }}"
+
+        - name: Run the role expecting the name rejection
+          ansible.builtin.include_tasks: tasks/expect_failure.yml
+          vars:
+            expected: safe as a file name
+
+    - name: Reject a key that is not the certificate's key
+      block:
+        - name: Pair the fixture certificate with the other key
+          ansible.builtin.set_fact:
+            ssl_certificates:
+              - name: molecule.example.test
+                certificate:
+                  content: "{{ molecule_cert }}"
+                key:
+                  content: "{{ molecule_key_other }}"
+
+        - name: Run the role expecting the pairing rejection
+          ansible.builtin.include_tasks: tasks/expect_failure.yml
+          vars:
+            expected: does not match the certificate
+
+    - name: Reject an expired or unparseable certificate
+      block:
+        - name: Set a certificate that is not PEM
+          ansible.builtin.set_fact:
+            ssl_certificates:
+              - name: molecule.example.test
+                certificate:
+                  content: "not a certificate"
+                key:
+                  content: "{{ molecule_key }}"
+
+        - name: Run the role expecting the PEM rejection
+          ansible.builtin.include_tasks: tasks/expect_failure.yml
+          vars:
+            expected: not valid PEM

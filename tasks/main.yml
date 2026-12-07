@@ -1,0 +1,64 @@
+---
+- name: Validate role variables
+  ansible.builtin.import_tasks: assert.yml
+  tags:
+    - influxdb
+    - influxdb_assert
+    - influxdb_repo
+    - influxdb_install
+    - influxdb_tls
+    - influxdb_letsencrypt
+    - influxdb_config
+    - influxdb_setup
+    - influxdb_selinux
+    - influxdb_firewall
+    - influxdb_service
+
+- name: Configure the package repository
+  ansible.builtin.import_tasks: repository.yml
+  when: influxdb_manage_repo | bool
+  tags: [influxdb, influxdb_install, influxdb_repo]
+
+- name: Install InfluxDB
+  ansible.builtin.import_tasks: install.yml
+  tags: [influxdb, influxdb_install]
+
+- name: Configure TLS certificates
+  ansible.builtin.import_tasks: tls.yml
+  tags: [influxdb, influxdb_tls]
+
+- name: Configure InfluxDB
+  ansible.builtin.import_tasks: config.yml
+  tags: [influxdb, influxdb_config]
+
+- name: Configure SELinux
+  ansible.builtin.import_tasks: selinux.yml
+  tags: [influxdb, influxdb_selinux]
+
+- name: Manage the influxdb service
+  ansible.builtin.import_tasks: service.yml
+  tags: [influxdb, influxdb_service]
+
+- name: Run the first-run setup
+  ansible.builtin.import_tasks: setup.yml
+  when: influxdb_setup | bool
+  tags: [influxdb, influxdb_setup]
+
+- name: Configure the firewall
+  ansible.builtin.import_tasks: firewall.yml
+  tags: [influxdb, influxdb_firewall]
+
+- name: Request the Let's Encrypt certificate
+  ansible.builtin.import_tasks: letsencrypt.yml
+  when: influxdb_tls_source == 'letsencrypt'
+  tags: [influxdb, influxdb_tls, influxdb_letsencrypt]
+
+- name: Activate the new configuration and certificate
+  ansible.builtin.meta: flush_handlers
+  tags:
+    - influxdb
+    - influxdb_tls
+    - influxdb_letsencrypt
+    - influxdb_config
+    - influxdb_service
+    - influxdb_setup

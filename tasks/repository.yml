@@ -1,0 +1,23 @@
+---
+- name: Repository | Import the InfluxData GPG key
+  ansible.builtin.rpm_key:
+    key: "{{ influxdb_repo_gpgkey }}"
+    state: present
+  register: __influxdb_rpm_key
+  until: __influxdb_rpm_key is not failed
+  retries: "{{ influxdb_task_retries }}"
+  delay: "{{ influxdb_task_delay }}"
+  when: influxdb_repo_gpgcheck | bool
+
+- name: Repository | Configure the InfluxData repository
+  ansible.builtin.yum_repository:
+    name: influxdata
+    description: "InfluxData Repository - RHEL {{ ansible_facts['distribution_major_version'] }}"
+    file: influxdata
+    baseurl: "{{ influxdb_repo_baseurl }}"
+    gpgcheck: "{{ influxdb_repo_gpgcheck | bool }}"
+    gpgkey: "{{ influxdb_repo_gpgkey }}"
+    enabled: "{{ influxdb_repo_enabled | bool }}"
+    timeout: "{{ influxdb_repo_timeout }}"
+    retries: "{{ influxdb_repo_retries }}"
+    state: present

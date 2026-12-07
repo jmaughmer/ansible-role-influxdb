@@ -1,0 +1,7 @@
+---
+- name: Restart influxdb
+  ansible.builtin.systemd:
+    name: influxdb
+    state: restarted
+  when: influxdb_service_state == 'started'
+  listen: restart influxdb

@@ -1,0 +1,471 @@
+---
+# Role entrypoint argument specification, mirroring defaults/main.yml.
+# Validated by ansible-core natively (and shown by `ansible-doc -t role
+# ansible-role-influxdb`); keep in sync with defaults/main.yml and
+# tasks/assert.yml, which keeps the semantic checks argument specs can't
+# express (certificate-source cross-references, name-safety patterns, the
+# first-run setup requirements). Defaults are declared here only where they are
+# literals; computed defaults (facts- or other-variable-derived) are described
+# instead, since defaults/main.yml always supplies them.
+argument_specs:
+  main:
+    short_description: Install and configure InfluxDB 2.x on RHEL 9/10.
+    description:
+      - Installs the influxdb2 server and the influx CLI from InfluxData's repository,
+        renders /etc/influxdb/config.toml (the package's own config file) and its
+        service environment file, manages TLS (self-signed, provided, or Let's
+        Encrypt), runs the first-run onboarding once, and configures firewalld and
+        optional SELinux file contexts.
+    options:
+      # ---------------------------------------------------------------------
+      # Platform
+      # ---------------------------------------------------------------------
+      influxdb_supported_distributions:
+        description:
+          - Distributions accepted by preflight, as reported by ansible_facts['distribution'].
+        type: list
+        elements: str
+        default: [RedHat, AlmaLinux, Rocky]
+      # ---------------------------------------------------------------------
+      # Package / repository
+      # ---------------------------------------------------------------------
+      influxdb_manage_repo:
+        description:
+          - Whether the role imports the GPG key and writes the InfluxData repository
+            definition. When false, the packages come from whatever repositories are
+            enabled on the host.
+        type: bool
+        default: true
+      influxdb_repo_baseurl:
+        description:
+          - baseurl of the InfluxData yum repository. Defaults to the repository for
+            the host's release and architecture
+            (repos.influxdata.com/rhel/<major>/<arch>/stable).
+        type: str
+      influxdb_repo_enabled:
+        description:
+          - Keep the repository enabled for routine C(dnf update). Disable it and pin
+            influxdb_version when only this role should change the package.
+        type: bool
+        default: true
+      influxdb_repo_gpgkey:
+        description:
+          - GPG key for the repository. The full archive key carries the signing
+            subkey current influxdb2 releases are signed with; the -compat key does
+            not.
+        type: str
+        default: https://repos.influxdata.com/influxdata-archive.key
+      influxdb_repo_gpgcheck:
+        description:
+          - Verify repository metadata and package signatures.
+        type: bool
+        default: true
+      influxdb_version:
+        description:
+          - Exact influxdb2 release to install, e.g. C(2.7.12). Empty (the default)
+            installs the newest version the package source offers. When set, the role
+            checks the version exists before changing anything.
+        type: str
+        default: ""
+      influxdb_extra_packages:
+        description:
+          - Additional OS packages installed alongside the server, from the host's
+            enabled repositories.
+        type: list
+        elements: str
+        default: []
+      # ---------------------------------------------------------------------
+      # Service
+      # ---------------------------------------------------------------------
+      influxdb_service_enabled:
+        description:
+          - Whether the influxdb service starts at boot.
+        type: bool
+        default: true
+      influxdb_service_state:
+        description:
+          - Desired influxdb service state. The restart handler only acts while this
+            is C(started).
+        type: str
+        choices: [started, stopped, reloaded, restarted]
+        default: started
+      # ---------------------------------------------------------------------
+      # Server configuration
+      # ---------------------------------------------------------------------
+      influxdb_config_path:
+        description:
+          - The server configuration file the role renders (TOML). The package's own
+            config file; the role also points influxd at it through
+            INFLUXD_CONFIG_PATH in /etc/default/influxdb2.
+        type: str
+        default: /etc/influxdb/config.toml
+      influxdb_http_bind_address:
+        description:
+          - Address the API listens on, C(<host>:<port>). An empty host (C(:8086), the
+            package default) listens on every interface. Asserted to be a valid
+            C(host:port) with a port between 1 and 65535.
+        type: str
+        default: ":8086"
+      influxdb_log_level:
+        description:
+          - Server log level.
+        type: str
+        choices: [debug, info, error]
+        default: info
+      influxdb_bolt_path:
+        description:
+          - Path of the bolt database. The package's own default (the unit's
+            StateDirectory); changing it moves the data, which the role does not
+            migrate.
+        type: str
+        default: /var/lib/influxdb/influxd.bolt
+      influxdb_engine_path:
+        description:
+          - Path of the TSM engine directory. Same caveat as influxdb_bolt_path.
+        type: str
+        default: /var/lib/influxdb/engine
+      influxdb_config_extra:
+        description:
+          - Extra keys merged into the config file on top of the role's own, e.g.
+            setting query-concurrency to 2048 or ui-disabled to true. Flat scalars
+            only — strings, booleans and integers, the shape C(influxd print-config)
+            shows. Extra keys override the role's own.
+        type: dict
+        default: {}
+      influxdb_environment_extra:
+        description:
+          - Environment overrides rendered into /etc/default/influxdb2 (the unit's
+            EnvironmentFile) — C(INFLUXD_*) names, which take precedence over the
+            config file. The role owns that file.
+        type: dict
+        default: {}
+      # ---------------------------------------------------------------------
+      # TLS
+      # ---------------------------------------------------------------------
+      influxdb_tls_source:
+        description:
+          - Where the server certificate comes from. C(selfsigned) has the role
+            create a private CA and a server certificate; C(provided) uses the
+            certificates and keys you supply in ssl_certificates; C(letsencrypt)
+            has certbot get and renew a certificate with the standalone challenge.
+        type: str
+        choices: [selfsigned, provided, letsencrypt]
+        default: selfsigned
+      influxdb_tls_dir:
+        description:
+          - Directory holding the server's certificate, key and (self-signed) CA.
+        type: str
+        default: /etc/pki/influxdb
+      influxdb_tls_cert_path:
+        description:
+          - Certificate the server uses, for every source. Defaults to
+            C(<influxdb_tls_dir>/server.crt). With C(provided) it is a link to the
+            supplied file; with C(letsencrypt) a copy of certbot's.
+        type: str
+      influxdb_tls_key_path:
+        description:
+          - Key the server uses, for every source. Defaults to
+            C(<influxdb_tls_dir>/server.key). Mode 0640 root:influxdb — the unit
+            runs as the influxdb user, and a key it cannot read leaves the start
+            script waiting forever.
+        type: str
+      influxdb_tls_ca_path:
+        description:
+          - The self-signed CA certificate clients trust. Defaults to
+            C(<influxdb_tls_dir>/ca.crt).
+        type: str
+      influxdb_tls_min_version:
+        description:
+          - Minimum accepted TLS version. The server's own default is 1.2.
+        type: str
+        choices: ["1.0", "1.1", "1.2", "1.3"]
+        default: "1.2"
+      influxdb_tls_strict_ciphers:
+        description:
+          - Restrict the accepted cipher suites to the server's strong default set.
+        type: bool
+        default: false
+      ssl_certificates:
+        description:
+          - Supplied certificate entries for C(influxdb_tls_source) set to
+            C(provided). Each entry becomes C(<influxdb_tls_dir>/<name>.crt)
+            (0644) and C(<name>.key) (0640 root:influxdb). Keys stay in Ansible
+            Vault, without a passphrase, because influxd can't prompt for one.
+            Shared with ansible-role-apache and the other TLS roles.
+        type: list
+        elements: dict
+        default: []
+        options:
+          name:
+            description:
+              - Entry name; also the file name. Must be safe as a file name
+                (letters, digits, and C(. _ - *); no slashes, spaces or C(..))
+                and unique across entries.
+            type: str
+            required: true
+          certificate:
+            description:
+              - The certificate. Put any intermediate certificates in C(content),
+                after the server certificate.
+            type: dict
+            options:
+              content:
+                description:
+                  - PEM certificate content.
+                type: str
+                required: true
+          key:
+            description:
+              - The private key, unencrypted.
+            type: dict
+            options:
+              content:
+                description:
+                  - PEM private key content, without a passphrase.
+                type: str
+                required: true
+      influxdb_tls_default_certificate:
+        description:
+          - Entry in ssl_certificates the server uses. Empty means the entry named
+            after the host's FQDN, else the first entry.
+        type: str
+        default: ""
+      # Let's Encrypt
+      influxdb_letsencrypt_terms_agreed:
+        description:
+          - Whether the CA's subscriber agreement is accepted. Read it first.
+        type: bool
+        default: false
+      influxdb_letsencrypt_email:
+        description:
+          - Contact email for the CA account. Required by the letsencrypt source.
+        type: str
+        default: ""
+      influxdb_letsencrypt_domains:
+        description:
+          - Names one certificate covers; each must reach this host on port 80,
+            which certbot's standalone challenge serves. No wildcards.
+        type: list
+        elements: str
+      influxdb_letsencrypt_server:
+        description:
+          - ACME directory URL. The staging directory, for trying things out.
+        type: str
+        default: https://acme-v02.api.letsencrypt.org/directory
+      influxdb_letsencrypt_key_type:
+        description:
+          - Certificate key type.
+        type: str
+        choices: [rsa, ecdsa]
+        default: rsa
+      influxdb_letsencrypt_rsa_key_size:
+        description:
+          - RSA key size when influxdb_letsencrypt_key_type is C(rsa).
+        type: int
+        default: 3072
+      influxdb_letsencrypt_elliptic_curve:
+        description:
+          - ECDSA curve when influxdb_letsencrypt_key_type is C(ecdsa).
+        type: str
+        default: secp384r1
+      influxdb_letsencrypt_extra_args:
+        description:
+          - Extra arguments for C(certbot certonly).
+        type: list
+        elements: str
+        default: []
+      influxdb_epel_manage:
+        description:
+          - Whether the role installs epel-release (certbot comes from EPEL). Set
+            false only if EPEL, or a mirror of it, is already configured.
+        type: bool
+        default: true
+      # Self-signed
+      influxdb_tls_selfsigned_common_name:
+        description:
+          - Common name of the self-signed server certificate. Defaults to the
+            host's FQDN.
+        type: str
+      influxdb_tls_selfsigned_subject_alt_names:
+        description:
+          - SANs of the self-signed server certificate. Defaults to the FQDN, the
+            short hostname, localhost, 127.0.0.1 and the host's own address.
+        type: list
+        elements: str
+      influxdb_tls_selfsigned_key_type:
+        description:
+          - Key type of the self-signed CA and server keys.
+        type: str
+        default: RSA
+      influxdb_tls_selfsigned_key_size:
+        description:
+          - Key size of the self-signed keys.
+        type: int
+        default: 3072
+      influxdb_tls_selfsigned_digest:
+        description:
+          - Signature digest of the self-signed certificates.
+        type: str
+        default: sha256
+      influxdb_tls_selfsigned_ca_days:
+        description:
+          - Validity of the self-signed CA certificate, in days.
+        type: int
+        default: 3650
+      influxdb_tls_selfsigned_days:
+        description:
+          - Validity of the self-signed server certificate, in days.
+        type: int
+        default: 825
+      influxdb_tls_selfsigned_renew_days:
+        description:
+          - Reissue the server certificate when fewer than this many days remain.
+        type: int
+        default: 30
+      # ---------------------------------------------------------------------
+      # First-run setup
+      # ---------------------------------------------------------------------
+      influxdb_setup:
+        description:
+          - Run C(influx setup) once, when the database is empty (the server's
+            C(/api/v2/setup) endpoint decides), creating the organization, bucket,
+            admin user and token. Also installs the influx CLI (the influxdb2-cli
+            package), which is not a dependency of the server package.
+        type: bool
+        default: true
+      influxdb_setup_org:
+        description:
+          - Organization to create. Required when influxdb_setup is true.
+        type: str
+        default: ""
+      influxdb_setup_bucket:
+        description:
+          - Bucket to create. Required when influxdb_setup is true.
+        type: str
+        default: ""
+      influxdb_setup_username:
+        description:
+          - Initial user name.
+        type: str
+        default: admin
+      influxdb_setup_password:
+        description:
+          - Password for the initial user. Required when influxdb_setup is true.
+        type: str
+        default: ""
+      influxdb_setup_token:
+        description:
+          - Auth token for the user. Empty means the CLI generates one and stores
+            it in the CLI profile.
+        type: str
+        default: ""
+      influxdb_setup_retention:
+        description:
+          - How long the bucket retains data (C(72h), C(30d), ...); C(0) or empty
+            keeps it forever.
+        type: str
+        default: ""
+      influxdb_setup_skip_verify:
+        description:
+          - Skip TLS certificate verification for the setup call. The self-signed
+            and provided CAs are not in the system trust.
+        type: bool
+        default: true
+      influxdb_setup_configs_path:
+        description:
+          - Where the CLI stores its profile. Empty means the CLI default
+            (C(~/.influxdbv2/configs) for the user the setup runs as — root under
+            become).
+        type: str
+        default: ""
+      influxdb_setup_config_name:
+        description:
+          - Name of the profile entry. The CLI requires one when other profiles
+            already exist; set it when in doubt.
+        type: str
+        default: ""
+      # ---------------------------------------------------------------------
+      # Firewall
+      # ---------------------------------------------------------------------
+      influxdb_firewalld_manage:
+        description:
+          - Whether the role opens the bind port (and 80 for the Let's Encrypt
+            standalone challenge) in firewalld, while firewalld runs.
+        type: bool
+        default: true
+      influxdb_firewalld_zone:
+        description:
+          - firewalld zone to add the rules to.
+        type: str
+        default: public
+      # ---------------------------------------------------------------------
+      # SELinux
+      # ---------------------------------------------------------------------
+      influxdb_selinux_manage:
+        description:
+          - Whether the role manages SELinux file contexts. influxd ships no policy
+            and runs unconfined, so this only matters for relocated directories.
+        type: bool
+        default: true
+      influxdb_selinux_fcontexts:
+        description:
+          - Extra SELinux file contexts, e.g. a rule labelling C(/srv/influxdb(/.*)?)
+            as var_lib_t (the target and setype keys).
+        type: list
+        elements: dict
+        default: []
+        options:
+          target:
+            description:
+              - Path regex of the file context rule.
+            type: str
+            required: true
+          setype:
+            description:
+              - SELinux type to apply.
+            type: str
+            required: true
+          ftype:
+            description:
+              - Rule type.
+            type: str
+            default: a
+          state:
+            description:
+              - Rule state.
+            type: str
+            choices: [present, absent]
+            default: present
+          restore_path:
+            description:
+              - Existing path to restorecon after the rule is added, for targets
+                the base-path stripping cannot read.
+            type: str
+      # ---------------------------------------------------------------------
+      # Retries
+      # ---------------------------------------------------------------------
+      influxdb_task_retries:
+        description:
+          - Retries for tasks that download (GPG key, packages) or query the repository.
+        type: int
+        default: 3
+      influxdb_task_delay:
+        description:
+          - Seconds between those retries.
+        type: int
+        default: 15
+      influxdb_repo_timeout:
+        description:
+          - dnf repository per-request timeout (seconds).
+        type: int
+        default: 120
+      influxdb_repo_retries:
+        description:
+          - dnf repository download retries.
+        type: int
+        default: 10
+      influxdb_dnf_lock_timeout:
+        description:
+          - Seconds dnf waits for the repository lock.
+        type: int
+        default: 300

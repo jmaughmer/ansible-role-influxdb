@@ -1,0 +1,229 @@
+---
+# Asserts what the role ACTUALLY writes and what the server does with it: the
+# rendered configuration and environment files (including the
+# influxdb_config_extra merge), the TLS files and their ownership, the API
+# answering over HTTPS with the role's CA by hostname and by address, the TLS
+# 1.2 floor, and the first-run onboarding artifacts. Paths are the role's
+# defaults on purpose — the scenario does not override them.
+- name: Verify
+  hosts: all
+  gather_facts: true
+  tasks:
+    - name: Collect service state
+      ansible.builtin.service_facts:
+
+    - name: Assert influxdb is running
+      ansible.builtin.assert:
+        that: (ansible_facts.services.get('influxdb.service', {}).state | default('absent')) == 'running'
+        fail_msg: >-
+          influxdb.service is not running:
+          {{ ansible_facts.services.get('influxdb.service', {'state': 'absent'}).state }}
+
+    - name: Check the service is enabled at boot  # noqa: command-instead-of-module
+      ansible.builtin.command: systemctl is-enabled influxdb
+      register: influxdb_enabled
+      changed_when: false
+
+    - name: Assert influxdb is enabled
+      ansible.builtin.assert:
+        that: (influxdb_enabled.stdout | trim) == 'enabled'
+        fail_msg: "systemctl is-enabled influxdb: {{ influxdb_enabled.stdout | trim }}"
+
+    - name: Query the installed packages  # noqa: command-instead-of-module
+      ansible.builtin.command: rpm -q influxdb2 influxdb2-cli
+      register: pkgs
+      changed_when: false
+
+    - name: Assert the server and the CLI are installed
+      ansible.builtin.assert:
+        that: pkgs.rc == 0
+        fail_msg: "rpm -q influxdb2 influxdb2-cli: {{ (pkgs.stdout ~ pkgs.stderr) | trim }}"
+
+    - name: Slurp the repository file
+      ansible.builtin.slurp:
+        src: /etc/yum.repos.d/influxdata.repo
+      register: repo_file
+
+    - name: Assert the repository points at this host's release
+      vars:
+        repo: "{{ repo_file.content | b64decode }}"
+      ansible.builtin.assert:
+        that:
+          - "('repos.influxdata.com/rhel/' ~ ansible_facts['distribution_major_version'] ~ '/') in repo"
+          - "'influxdata-archive.key' in repo"
+          - "'gpgcheck = 1' in repo"
+        fail_msg: "{{ repo }}"
+
+    - name: Slurp the rendered configuration
+      ansible.builtin.slurp:
+        src: /etc/influxdb/config.toml
+      register: config_file
+
+    - name: Assert the configuration holds the role's settings and the merge
+      vars:
+        conf: "{{ config_file.content | b64decode }}"
+      ansible.builtin.assert:
+        that:
+          - "'http-bind-address = \":8086\"' in conf"
+          - "'log-level = \"info\"' in conf"
+          - "'bolt-path = \"/var/lib/influxdb/influxd.bolt\"' in conf"
+          - "'engine-path = \"/var/lib/influxdb/engine\"' in conf"
+          - "'tls-cert = \"/etc/pki/influxdb/server.crt\"' in conf"
+          - "'tls-key = \"/etc/pki/influxdb/server.key\"' in conf"
+          - "'tls-min-version = \"1.2\"' in conf"
+          # influxdb_config_extra: integers and booleans render unquoted and
+          # lowercase in TOML.
+          - "'query-concurrency = 64' in conf"
+          - "'ui-disabled = true' in conf"
+        fail_msg: "{{ conf }}"
+
+    - name: Slurp the service environment file
+      ansible.builtin.slurp:
+        src: /etc/default/influxdb2
+      register: env_file
+
+    - name: Assert the environment file wires the config and the overrides
+      vars:
+        env: "{{ env_file.content | b64decode }}"
+      ansible.builtin.assert:
+        that:
+          - "'INFLUXD_CONFIG_PATH=/etc/influxdb/config.toml' in env"
+          - "'INFLUXD_SESSION_LENGTH=30' in env"
+        fail_msg: "{{ env }}"
+
+    - name: Stat the TLS files
+      ansible.builtin.stat:
+        path: "{{ item.path }}"
+      loop:
+        - { path: /etc/pki/influxdb/server.crt, user: root, group: root, mode: "0644" }
+        # The key is group-readable by the influxdb user: the unit runs as
+        # that user, and the start script waits forever on a key it cannot read.
+        - { path: /etc/pki/influxdb/server.key, user: root, group: influxdb, mode: "0640" }
+        - { path: /etc/pki/influxdb/ca.crt, user: root, group: root, mode: "0644" }
+      loop_control:
+        label: "{{ item.path }}"
+      register: tls_stats
+
+    - name: Assert the TLS files and their ownership
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.pw_name == item.item.user
+          - item.stat.gr_name == item.item.group
+          - item.stat.mode == item.item.mode
+        fail_msg: "{{ item.item.path }} is {{ item.stat }}"
+      loop: "{{ tls_stats.results }}"
+      loop_control:
+        label: "{{ item.item.path }}"
+
+    # The lab VMs exist to cover what containers could not: SELinux enforcing.
+    - name: Assert SELinux is enforcing
+      ansible.builtin.assert:
+        that: ansible_facts.selinux.mode == 'enforcing'
+        fail_msg: SELinux is not enforcing
+
+    - name: Query the health endpoint over HTTPS with the role's CA
+      ansible.builtin.uri:
+        url: https://localhost:8086/health
+        ca_path: /etc/pki/influxdb/ca.crt
+        return_content: true
+        status_code: 200
+      register: health
+
+    - name: Assert the server is healthy
+      ansible.builtin.assert:
+        that: health.json.status == 'pass'
+        fail_msg: "{{ health.json | default(health) | to_json }}"
+
+    # The self-signed SANs cover the FQDN and the host's address; clients dial
+    # by address. The lab DNS does not resolve the FQDN, so --resolve pins it.
+    - name: The FQDN answers with a certificate the CA verifies  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        curl -sS --fail --cacert /etc/pki/influxdb/ca.crt
+        --resolve {{ ansible_facts['fqdn'] }}:8086:127.0.0.1
+        https://{{ ansible_facts['fqdn'] }}:8086/health
+      register: health_fqdn
+      changed_when: false
+
+    - name: Assert the FQDN response is healthy
+      ansible.builtin.assert:
+        that: "'\"status\":\"pass\"' in health_fqdn.stdout"
+        fail_msg: "{{ health_fqdn.stdout }}"
+
+    - name: The host address answers with a certificate the CA verifies
+      ansible.builtin.uri:
+        url: "https://{{ ansible_facts.default_ipv4.address }}:8086/health"
+        ca_path: /etc/pki/influxdb/ca.crt
+        status_code: 200
+      register: health_ip
+
+    - name: TLS 1.1 is refused  # noqa: command-instead-of-module
+      ansible.builtin.command: curl -sSk --tls-max 1.1 https://localhost:8086/health
+      register: tls11
+      changed_when: false
+      failed_when: tls11.rc == 0
+
+    - name: Query the onboarding endpoint
+      ansible.builtin.uri:
+        url: https://localhost:8086/api/v2/setup
+        validate_certs: false
+        return_content: true
+      register: setup_endpoint
+
+    - name: Assert onboarding is closed (the setup already ran)
+      ansible.builtin.assert:
+        that: setup_endpoint.json.allowed == false
+        fail_msg: "{{ setup_endpoint.content }}"
+
+    - name: List the organizations, authenticated with the token  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        influx org list --host https://localhost:8086 --skip-verify
+        --token molecule-token --hide-headers
+      register: orgs
+      changed_when: false
+
+    - name: Assert the onboarding created the organization
+      ansible.builtin.assert:
+        that: "'molecule-org' in orgs.stdout"
+        fail_msg: "{{ orgs.stdout }}"
+
+    - name: Stat the CLI profile
+      ansible.builtin.stat:
+        path: /root/.influxdbv2/configs
+      register: profile
+
+    - name: Assert the CLI profile was written
+      ansible.builtin.assert:
+        that: profile.stat.exists
+        fail_msg: /root/.influxdbv2/configs is missing
+
+    - name: Stat the bolt database
+      ansible.builtin.stat:
+        path: /var/lib/influxdb/influxd.bolt
+      register: bolt
+
+    - name: Assert the bolt database exists
+      ansible.builtin.assert:
+        that: bolt.stat.exists
+        fail_msg: /var/lib/influxdb/influxd.bolt is missing
+
+    # The lab cloud images currently ship without firewalld, and the role only
+    # adds zone rules while the service is running; assert under the same
+    # condition (an unconditional firewall-cmd dies with [Errno 2] first).
+    - name: Check whether firewalld is running  # noqa: command-instead-of-module
+      ansible.builtin.command: systemctl is-active firewalld
+      register: verify_firewalld
+      changed_when: false
+      failed_when: false
+
+    - name: Check firewalld ports in public zone  # noqa: command-instead-of-module
+      ansible.builtin.command: firewall-cmd --zone=public --list-ports
+      register: fw_ports
+      changed_when: false
+      when: (verify_firewalld.stdout | default('') | trim) == 'active'
+
+    - name: Assert the role opened the bind port in the public zone
+      ansible.builtin.assert:
+        that: "'8086/tcp' in fw_ports.stdout.split()"
+        fail_msg: "public zone ports: {{ fw_ports.stdout }}"
+      when: fw_ports is not skipped

@@ -1,0 +1,6 @@
+---
+profile: production
+exclude_paths:
+  - .cache/
+skip_list:
+  - var-naming[no-role-prefix]  # internal __influxdb_ variables are intentionally double-underscored

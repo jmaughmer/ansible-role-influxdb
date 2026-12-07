@@ -1,0 +1,25 @@
+---
+- name: Converge
+  hosts: all
+  vars:
+    # First-run onboarding: clients (e.g. ansible-role-telegraf) connect with
+    # these. The token is set explicitly so verify can authenticate with it.
+    influxdb_setup_org: molecule-org
+    influxdb_setup_bucket: molecule-bucket
+    influxdb_setup_username: molecule-admin
+    influxdb_setup_password: molecule-password
+    influxdb_setup_token: molecule-token
+    # The CLI requires a profile name when other profiles exist; set it.
+    influxdb_setup_config_name: molecule
+    # Exercise the config merge: an integer and a boolean render unquoted and
+    # lowercase in TOML (verify asserts both).
+    influxdb_config_extra:
+      query-concurrency: 64
+      ui-disabled: true
+    # Exercise the EnvironmentFile override (verify asserts it).
+    influxdb_environment_extra:
+      INFLUXD_SESSION_LENGTH: "30"
+  tasks:
+    - name: Include the role
+      ansible.builtin.include_role:
+        name: ansible-role-influxdb

@@ -42,6 +42,10 @@
     digest: "{{ influxdb_tls_selfsigned_digest }}"
   register: __influxdb_ca_csr
   changed_when: false
+  # The pipe has no side effects, but community.crypto 2.x returns an empty
+  # CSR in --check mode (the 3.0.0 deprecation warns exactly this); compute it
+  # for real so the certificate tasks below get their csr_content in check mode.
+  check_mode: false
 
 - name: TLS | Create the CA certificate
   community.crypto.x509_certificate:
@@ -79,6 +83,9 @@
     digest: "{{ influxdb_tls_selfsigned_digest }}"
   register: __influxdb_server_csr
   changed_when: false
+  # Same as the CA signing request: the ownca provider below fails on an empty
+  # csr_content in --check mode without this.
+  check_mode: false
 
 - name: TLS | Check the server certificate expiry and SANs
   community.crypto.x509_certificate_info:

@@ -122,10 +122,10 @@
       - influxdb_setup_bucket | length > 0
       - influxdb_setup_username | length > 0
       - influxdb_setup_password | length > 0
-      - influxdb_setup_retention == '' or influxdb_setup_retention is match('^[0-9]+[a-zµ]*$')
+      - influxdb_setup_retention == '' or influxdb_setup_retention is match('^[0-9]+(\.[0-9]+)?[a-zµ]*$')
     fail_msg: >-
       influxdb_setup needs influxdb_setup_org, influxdb_setup_bucket,
       influxdb_setup_username and influxdb_setup_password; influxdb_setup_retention is
-      a duration like "72h", or "0" (or empty) to keep the data forever.
+      a duration like "72h" or "1.5h", or "0" (or empty) to keep the data forever.
     quiet: true
   when: influxdb_setup | bool

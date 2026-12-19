@@ -78,7 +78,8 @@ influxdb_engine_path: /var/lib/influxdb/engine
 # TOML), booleans and integers. Extra keys override the role's own.
 influxdb_config_extra: {}
 # Environment overrides in /etc/default/influxdb2 — INFLUXD_* names, which take
-# precedence over the config file. The role owns that file; put additions here,
+# precedence over the config file. Values render quoted and escaped (the
+# EnvironmentFile syntax). The role owns that file; put additions here,
 # e.g.
 #   influxdb_environment_extra:
 #     INFLUXD_SESSION_LENGTH: "120"

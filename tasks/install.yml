@@ -19,6 +19,21 @@
     - influxdb_version | length > 0
     - __influxdb_installed_version != influxdb_version
 
+# Only certbot needs EPEL; everything else comes from InfluxData's repository.
+# epel-release is a signed package everywhere: RHEL ships it in extras (enable
+# that repo first), CentOS Stream and clones ship it in their main repos. A
+# bare URL has no repo to resolve a gpgkey from, so it could only be installed
+# with disable_gpg_check — never do that here. It must land in its own
+# transaction: dnf resolves one transaction at a time, so the repository is not
+# live for certbot in the same one that installs epel-release.
+- name: Install | Install epel-release
+  ansible.builtin.dnf:
+    name: epel-release
+    state: present
+  when:
+    - influxdb_tls_source == 'letsencrypt'
+    - influxdb_epel_manage | bool
+
 - name: Install | Install InfluxDB packages
   ansible.builtin.dnf:
     name: >-

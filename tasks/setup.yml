@@ -4,7 +4,8 @@
 # re-runs — and the idempotence step — skip the setup. The service task already
 # waited for the start script's readiness loop; the bounded wait below is belt
 # and braces, and the binary guard keeps a --check run on an unprovisioned host
-# honest.
+# honest. A stopped service skips the whole chain: nothing listens on the bind
+# port, so the wait would only retry into the ground.
 
 - name: Setup | Check whether influxd is installed
   ansible.builtin.stat:
@@ -22,7 +23,11 @@
   retries: 30
   delay: 2
   changed_when: false
-  when: __influxdb_setup_bin.stat.exists | default(false)
+  when:
+    - __influxdb_setup_bin.stat.exists | default(false)
+    # Every task below chains off this one, so a stopped service skips the
+    # whole setup chain instead of waiting on a port nothing listens on.
+    - influxdb_service_state != 'stopped'
 
 - name: Setup | Ask the server whether onboarding is still allowed
   ansible.builtin.uri:
@@ -34,8 +39,11 @@
   changed_when: false
   when: (__influxdb_health.status | default(0)) == 200
 
-# no_log: the argv holds the password (and the token when set). The CLI writes
-# the profile; where it lands depends on influxdb_setup_configs_path.
+# no_log: the argv holds the password. The token rides in the task environment
+# instead — /proc/<pid>/cmdline is world-readable, so anything on the command
+# line is visible to every local user for the length of the call, no_log
+# notwithstanding (the CLI has no environment variable for the password). The
+# CLI writes the profile; where it lands depends on influxdb_setup_configs_path.
 - name: Setup | Run the first-run setup
   ansible.builtin.command:
     argv: >-
@@ -45,12 +53,17 @@
             '--bucket', influxdb_setup_bucket,
             '--username', influxdb_setup_username,
             '--password', influxdb_setup_password]
-         + (['--token', influxdb_setup_token] if influxdb_setup_token | length > 0 else [])
          + (['--retention', influxdb_setup_retention] if influxdb_setup_retention | length > 0 else [])
          + (['--configs-path', influxdb_setup_configs_path] if influxdb_setup_configs_path | length > 0 else [])
          + (['--name', influxdb_setup_config_name] if influxdb_setup_config_name | length > 0 else []) }}
+  environment: >-
+    {{ {'INFLUX_TOKEN': influxdb_setup_token} if influxdb_setup_token | length > 0 else {} }}
   no_log: true
   # The task only runs while the server still allows onboarding, so when it
-  # runs it always changes the database.
+  # runs it always changes the database. A --check run reports it instead of
+  # running it: onboarding is a one-way door, and a preview must not walk
+  # through it.
   changed_when: true
-  when: __influxdb_setup_check.json.allowed | default(false) | bool
+  when:
+    - not ansible_check_mode
+    - __influxdb_setup_check.json.allowed | default(false) | bool

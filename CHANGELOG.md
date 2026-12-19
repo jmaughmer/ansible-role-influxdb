@@ -11,7 +11,8 @@
   - Configuration rendered from the package's own conventions:
     `/etc/influxdb/config.toml` (TOML, with an `influxdb_config_extra` merge dict)
     and `/etc/default/influxdb2` (the unit's EnvironmentFile, with an
-    `influxdb_environment_extra` override dict). The package's `%post` script
+    `influxdb_environment_extra` override dict, values quoted and escaped per
+    the EnvironmentFile syntax). The package's `%post` script
     points `influxd` at the config file through `INFLUXD_CONFIG_PATH`; the role
     owns both files.
   - TLS from three sources — `selfsigned` (private CA plus a server certificate
@@ -19,13 +20,15 @@
     host's own address, reissued in the renewal window or on a missing SAN),
     `provided` (vault-friendly `ssl_certificates`, validated before anything is
     written: PEM, key/cert pairing, passphrase-free, unexpired), and
-    `letsencrypt` (certbot standalone challenge, self-signed bootstrap,
+    `letsencrypt` (certbot standalone challenge from EPEL — the role installs
+    the signed `epel-release` package for it — self-signed bootstrap,
     `certbot-renew.timer`, deploy hook re-copies and restarts). The key is
     always `0640 root:influxdb`: the unit runs as the `influxdb` user, and the
     packaged start script waits forever on a key it cannot read.
   - First-run onboarding (`influx setup`: org, bucket, admin user, token) gated
-    by the server's own `GET /api/v2/setup` endpoint, so re-runs and the
-    idempotence step skip it; `no_log` on the password.
+    by the server's own `GET /api/v2/setup` endpoint, so re-runs, the
+    idempotence step, a stopped service and `--check` runs all skip it; the
+    token rides in `INFLUX_TOKEN` rather than argv, `no_log` on the password.
   - firewalld rules for the bind port (plus 80 for the Let's Encrypt standalone
     challenge) while firewalld runs; optional SELinux file contexts for
     relocated directories (influxd itself runs unconfined).

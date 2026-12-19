@@ -87,8 +87,8 @@
         env: "{{ env_file.content | b64decode }}"
       ansible.builtin.assert:
         that:
-          - "'INFLUXD_CONFIG_PATH=/etc/influxdb/config.toml' in env"
-          - "'INFLUXD_SESSION_LENGTH=30' in env"
+          - "'INFLUXD_CONFIG_PATH=\"/etc/influxdb/config.toml\"' in env"
+          - "'INFLUXD_SESSION_LENGTH=\"30\"' in env"
         fail_msg: "{{ env }}"
 
     - name: Stat the TLS files
@@ -155,7 +155,6 @@
         url: "https://{{ ansible_facts.default_ipv4.address }}:8086/health"
         ca_path: /etc/pki/influxdb/ca.crt
         status_code: 200
-      register: health_ip
 
     - name: TLS 1.1 is refused  # noqa: command-instead-of-module
       ansible.builtin.command: curl -sSk --tls-max 1.1 https://localhost:8086/health

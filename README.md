@@ -137,6 +137,7 @@ certbot gets the certificate with the **standalone** challenge — InfluxDB serv
 - **Every name needs public DNS, and port 80 must be reachable from the internet.** Internal-only hosts can't pass the challenge, so use `provided` for those. Wildcards aren't possible with this challenge.
 - **The first run starts on a self-signed certificate.** The server needs a certificate to start and has to be running to get one. Once it is up, the role requests the real certificate and switches to it. If the request fails, the run fails and the server stays up on the self-signed certificate.
 - **Try it on staging first.** Let's Encrypt has rate limits, so set `influxdb_letsencrypt_server: https://acme-staging-v02.api.letsencrypt.org/directory` while testing. Staging certificates aren't trusted by clients.
+- **The deploy hook pins the paths from the run that issued it.** Certbot saves the hook with the certificate, baking in the current `influxdb_tls_cert_path` and `influxdb_tls_key_path`. Change those and let a renewal fire before the next role run, and the renewed certificate lands on the old paths; the next role run re-saves the hook with the current ones.
 
 Extra arguments for `certbot certonly` go in `influxdb_letsencrypt_extra_args`.
 
@@ -149,6 +150,8 @@ Change `influxdb_tls_source` and re-run. The files at `influxdb_tls_cert_path` a
 `influxdb_setup: true` (the default) runs `influx setup` once, when the database is empty — the server's own `GET /api/v2/setup` endpoint answers `{"allowed": true}` until onboarding happens, so re-runs skip it. It creates the organization (`influxdb_setup_org`), bucket (`influxdb_setup_bucket`), the admin user (`influxdb_setup_username` / `influxdb_setup_password`) and an auth token (`influxdb_setup_token`; generated and stored in the CLI profile when empty). The CLI profile lands where `influxdb_setup_configs_path` says — the CLI default (`~/.influxdbv2/configs` for root under become) otherwise — and `influxdb_setup_config_name` names the profile entry when other profiles exist.
 
 The setup call needs the `influx` CLI, so the role installs the `influxdb2-cli` package while `influxdb_setup` is true (it is not a dependency of the server package). TLS verification is skipped for the call (`influxdb_setup_skip_verify: true`): the self-signed and provided CAs are not in the system trust.
+
+The token reaches the CLI through `INFLUX_TOKEN` in the task environment. The password has no environment variable, so it rides on the command line and is briefly visible in `/proc/<pid>/cmdline` to every user on the host while setup runs — `no_log` keeps it out of Ansible's output, not out of `ps`. On a multi-user host you care about, run `influx setup` by hand once and the role skips it (the endpoint then answers `{"allowed": false}`).
 
 ## SELinux
 

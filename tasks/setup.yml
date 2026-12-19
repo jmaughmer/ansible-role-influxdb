@@ -60,9 +60,9 @@
     {{ {'INFLUX_TOKEN': influxdb_setup_token} if influxdb_setup_token | length > 0 else {} }}
   no_log: true
   # The task only runs while the server still allows onboarding, so when it
-  # runs it always changes the database. A --check run reports it instead of
-  # running it: onboarding is a one-way door, and a preview must not walk
-  # through it.
+  # runs it always changes the database. The API check above is check-mode
+  # skipped anyway (uri has no check-mode support), but the guard makes the
+  # one-way door explicit: a preview never runs the real setup.
   changed_when: true
   when:
     - not ansible_check_mode

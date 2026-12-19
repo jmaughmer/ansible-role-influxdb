@@ -1,8 +1,10 @@
 # InfluxDB server configuration, rendered by ansible-role-influxdb.
-# Every key and its default: influxd print-config. The package's %post script
-# points influxd at this file through INFLUXD_CONFIG_PATH in
-# /etc/default/influxdb2 (the unit's EnvironmentFile); INFLUXD_* environment
-# variables there take precedence over what is written here.
+# Every key and its default: influxd print-config (deprecated; the vendor's
+# replacement, influx server-config, reads a running server's values). The
+# package's %post script points influxd at this file through
+# INFLUXD_CONFIG_PATH in /etc/default/influxdb2 (the unit's EnvironmentFile);
+# INFLUXD_* environment variables there take precedence over what is written
+# here.
 {% for key, value in __influxdb_config | dictsort %}
 {{ key }} = {{ ('"' ~ value ~ '"') if value is string else ((value | lower) if value is boolean else value) }}
 {% endfor %}
